@@ -22,7 +22,7 @@ AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding a
 ## Install
 
 The easy way: ask the agent in your Herdr *"install the herdr mods from https://github.com/jagoanmamah/herdr-aio,
-following its README"*. [RECIPE.md](RECIPE.md) describes the update card in detail for agents that rebuild it.
+following its README"*. [RECIPE.md](RECIPE.md) describes every mod in detail for agents that install or rebuild them.
 By hand:
 
 **1. Copy and check the mods**

@@ -1,96 +1,188 @@
-# AIO Update (Claude Code + Codex)
+# AIO recipe
 
-A small card at the bottom of the sidebar shows the installed Claude Code version and whether
-it is the latest. When a new version comes out, the card lights up and a toast offers the update. One
-click updates Claude Code, restarts every Claude agent running in Herdr, and resumes each one in its own
-session (`claude --resume <id>`), so no conversation is lost. With many agents open this replaces
-quitting and resuming them one by one.
+How the five AIO mods look, behave and are built, written so an agent can install them or rebuild them.
+For a plain install, follow the README. Herdr's own mod rules are in `~/.config/herdr-app/AGENTS.md`.
 
-![Claude Code Update](preview.png)
+![AIO panels](preview.png)
 
-## What you see
+## Layout (shared by all mods)
 
-- **Sidebar card**: a 38 px block placed in the sidebar column, just above the "This computer" footer.
-  Inside, with 10 px side padding, a 28 px high row with 7 px corner radius and a 1 px border:
-  - a 7 px status dot: `done` color when everything is up to date, `accent` when an update exists,
-    `working` when agents still run an older version, `blocked` when the check failed, `idle` while checking;
-  - `Claude Code <installed version>` in 12 px `foreground`, truncated;
-  - a pill on the right (10.5 px text, 5 px radius): `latest ✓` on `raised`/`muted`, or, highlighted
-    on `solid`/`solid_foreground` in semibold: `Update <latest>` or `<n> need restart`.
-  - When highlighted, the row's border is `accent` and its background `selected`; otherwise
-    `border` and `surface`. Hover: `hover` background. Tooltip: "Click for agents & update".
-- **Dialog** (620×500, `popover`, 18 px padding):
-  - Title "Update Claude Code" (15 px semibold), with an `EN | ID` language switch at the right.
-  - Summary line: `Installed X · Latest Y · update available | up to date` (12 px `muted`; `blocked` for errors).
-  - "Agents in Herdr (n) — restarted automatically": one row per Claude terminal in Herdr: terminal
-    address (`dim`), session name, status (`idle` color or `working` color), version (`blocked` with ↻ when
-    older than the target, else `done`).
-  - "Outside Herdr (n) — restart by hand": the same rows for Claude sessions in other terminals (pid instead
-    of address); they are only listed.
-  - A one-line explanation of what a restart does (11 px `dim`).
-  - Buttons on the right: "Check again", "Close", and the primary action: `Update to X & restart all`,
-    `Restart n agent(s)`, or a disabled `Nothing to do`.
-  - After the action starts, the list is replaced by a status line and the live log (Menlo 11 px on
-    `background`, last 16 lines).
+- Shipped layouts are read-only: work on a clone (`layout.clone {name: "main", as: "main-aio"}`).
+- **Sidebar**: block `{ "id": "aio-update", "type": "block", "size": { "px": 38 }, "content": { "mod": "aio-update" } }`
+  in the sidebar column, before `sidebar-footer`.
+- **Right panel**: a stack `aio-right` as the last child of the root row (290 px, min 220, max 480),
+  `active: "aio-usage"`, children = blocks `aio-usage`, `aio-repos`, `aio-accounts`, and a header
+  `{ "content": { "mod": "aio-tabs", "props": { "stack": "aio-right", "tabs": [{ "id", "label" }, ...] } }, "height": 36, "position": "top" }`.
+  The full JSON is in the README.
+- Every mod uses `"place": "none"` and is placed by the layout. Language for all of them: shared `aio.lang`
+  (`en` / `id`), switched in the update dialog; default from the system language.
+- Colors for levels everywhere: green `#22c55e` below 60 %, yellow `#facc15` from 60 %, red `#ef4444` from 85 %.
 
-## How it behaves
+---
 
-- On start and every 10 minutes the card runs `updater.sh status`, which compares `claude --version` with
-  the npm dist-tag `latest` of `@anthropic-ai/claude-code` (set `CLAUDE_UPDATE_CHANNEL=stable` to follow
-  `stable`), and lists Claude sessions from `~/.claude/sessions/<pid>.json`, split into Herdr terminals
-  (`hc ls` + `hc get`, foreground program `claude`) and the rest.
-- When there is something to do (newer version, or agents older than the installed version), it posts one
-  toast per distinct state (remembered in shared `claudeUpdate.notified`). Clicking the toast or the card
-  opens the dialog (`mod.open {name: "aio-update"}`); the command palette has
-  "Claude Code: check for update & restart all agents".
-- The primary button starts `updater.sh run` in a background herdr-core terminal
-  (`hc run --bg --rm --no-parent`), so closing the dialog doesn't stop it. It:
-  1. runs `claude update` if a newer version exists;
-  2. for each Herdr agent older than the installed version: waits until the session's status is `idle`
-     (agents that are working are never interrupted), checks Herdr's status is `idle` or `done`, sends
-     `/exit` (`hc send`), falls back to `ctrl+c ctrl+c` after 15 s, then types
-     `cd <cwd> && claude <its original flags> --resume <session id>` into the same shell. If the terminal ran
-     `claude` without a shell, the pane closed with it, so it opens a new kept terminal with the same
-     `herdr.space`/`herdr.tab` labels;
-  3. repeats every 10 s until no agent is left on the old version, then writes `=== done ===`.
-- The dialog polls the log (`data/aio-update.log` in the app home) every 3 s while running.
-- Language: `EN`/`ID` switch, saved in shared `claudeUpdate.lang`; default from the system's first language.
+## aio-update — sidebar card + dialog
 
-## Built from
+### What you see
+- **Card** (38 px block, 10 px side padding): a 28 px row, 7 px radius, 1 px border; a 7 px status dot,
+  the versions (`Claude 2.1.x · Codex 0.x`, or `Claude Code 2.1.x` without Codex) in 12 px, truncated, with a
+  tooltip; a pill on the right: `✓` / `latest ✓` on `raised`, or highlighted on `solid` in semibold:
+  `Update Claude X`, `Update Codex X`, `<n> need restart`. Highlighted ⇒ `accent` border and `selected` background.
+  Dot: `done` up to date, `accent` update, `working` restarts pending, `blocked` check failed, `idle` checking.
+- **Dialog** (640×520, `popover`): title "Update agents" with an `EN | ID` switch; a summary line for Claude
+  and one for Codex; "Agents in Herdr" rows (terminal, session name, status, version, ↻ when old);
+  "Codex in Herdr" rows (terminal, session id, status, `old ↻` / `current`); "Outside Herdr" rows (listed only);
+  buttons "Check again", "Close" and the primary action (`Update to Claude X & restart all`, `Restart n agent(s)`,
+  disabled `Nothing to do`). While running: a status line and the last 16 log lines (Menlo 11 px).
 
-- `mods/aio-update/mod.json`: `"place": "none"`, overlay 620×500, one palette entry (`mod.open`).
-- `mods/aio-update/main.js`: one `View`. `props().overlay` set ⇒ dialog, else the card. Uses `exec`
-  (the script), `hc` (start the run), `readTextFile` (the log), `notify`, `openOverlay`, `closeOverlay`,
-  `shared`/`setShared`, `theme`, `appHome`, `checking`, `cx.timer.every`.
-- `mods/aio-update/updater.sh` (bash): `status`, `run [--no-update]`, `restart <terminal>`. Needs `curl`,
-  `jq`, `herdr-core`, `claude`. It reaches the network (registry.npmjs.org) and runs `claude update`.
-- Layout: a block `{ "id": "aio-update", "type": "block", "size": { "px": 38 }, "content": { "mod": "aio-update" } }`
-  inserted into the sidebar column of a clone of `main` (`layout.clone {name: "main", as: "main-claude"}`),
-  before `sidebar-footer`. Shipped layouts are read-only, so a clone is needed.
+### How it behaves
+- `updater.sh status` on start and every 10 min: `claude --version` vs npm dist-tag `latest` of
+  `@anthropic-ai/claude-code` (`CLAUDE_UPDATE_CHANNEL=stable` to follow `stable`); `codex --version` vs
+  `@openai/codex` `latest`; Claude sessions from `<account dir>/sessions/<pid>.json` for every account
+  (`aio-accounts/accounts.sh dirs`); Codex = Herdr terminals whose foreground program is `codex`.
+- A Codex is outdated when it started before the installed `codex` file last changed (`ps -o etime` vs `stat`).
+- One toast per distinct state (shared `aio.notified`), action `mod.open {name: "aio-update"}`.
+- The primary button runs `updater.sh run` in a background herdr-core terminal (`hc run --bg --rm --no-parent`):
+  1. `claude update` / `codex update` when newer;
+  2. each Claude agent older than the installed version: wait until its session status is `idle`, check Herdr's
+     status is `idle` or `done`, `hc send /exit` (fallback `ctrl+c ctrl+c` after 15 s), then type
+     `cd <cwd> && [CLAUDE_CONFIG_DIR='<account dir>'] claude <original flags> --resume <id>`; if claude ran
+     without a shell, open a new kept terminal with the same `herdr.space`/`herdr.tab` labels;
+  3. each outdated Codex: wait until idle (Herdr says idle/done, or its rollout file is quiet for 60 s),
+     `/quit` (same fallback), then `codex resume <id>` (id from the open `rollout-*.jsonl` via `lsof`), or
+     `codex resume --last` in the same folder;
+  4. repeat every 10 s until nothing is left, then log `=== done ===`.
+- The dialog polls `data/aio-update.log` every 3 s while running.
 
-## Watch out
+### Built from
+- `mod.json`: overlay 640×520, palette entry `mod.open {name: "aio-update"}`.
+- `main.js`: one `View`; `props().overlay` ⇒ dialog, else card. `exec`, `hc`, `readTextFile`, `notify`,
+  `openOverlay`, `closeOverlay`, `shared`/`setShared`, `theme`, `appHome`, `checking`, `cx.timer.every`.
+- `updater.sh`: `status`, `run [--no-update]`, `restart <terminal>`, `restart-codex <terminal>`.
 
-- `hc send` from inside a Herdr terminal wraps the text as `<hc from="tN">…</hc>`, so Claude receives
-  `/exit` as a chat message instead of a command. The script unsets `HC_SCOPE`, `HC_TERMINAL_ID` and
-  `HC_TERMINAL_SOCKET` first; keep that.
-- `hc send --if idle` fails for agents whose Herdr status is `done` (finished while unseen); accept both
-  `idle` and `done`.
-- With `"place": "bottom"` Herdr docks an extra full-width copy under the whole window; use `"none"` and
-  put the block in the layout yourself.
-- `~/.claude/sessions/<pid>.json` (sessionId, cwd, version, status) is Claude Code's internal, undocumented
-  state. A future Claude Code may change it; then the list comes up empty and nothing is restarted.
-- `--continue` is not used on purpose: agents sharing a folder would all reopen the same latest session.
-- Only Claude sessions running inside Herdr can be restarted; others are listed for a manual restart.
-- A draft typed in an agent's prompt is waited for by `hc send`; the `ctrl+c` fallback would clear it.
-- Background tasks inside a Claude session (sub-agents, `/loop`) stop when it exits; that is why only idle
-  sessions are restarted.
-- macOS tested. Linux should work (no macOS-only calls except reading the system language, which falls back to `$LANG`).
+### Watch out
+- `hc send` from inside a Herdr terminal wraps text as `<hc from="tN">…</hc>`: unset `HC_SCOPE`,
+  `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET` first, or `/exit` arrives as a chat message.
+- `hc send --if idle` fails when Herdr's status is `done`; accept `idle` and `done`.
+- Herdr reports no status for Codex; use the rollout-file heuristic.
+- Herdr runs with a GUI `PATH`: look for `codex` in nvm / volta / fnm / bun folders too.
+- `--continue` is not used: agents sharing a folder would all reopen the same latest session.
+- A session must be resumed with the account (`CLAUDE_CONFIG_DIR`) it was made in; its transcript lives there.
+- `~/.claude/sessions/*.json` and Codex rollout files are internal formats and may change.
 
-## Done when
+### Done when
+- `updater.sh status` prints `installed`, `latest`, `herdr`, `outside`, `codex`.
+- `updater.sh restart <t>` on an idle Claude brings it back with `--resume <same id>` and its history.
+- With a fake newer `latest`, the card highlights, a toast appears, the dialog marks every agent ↻.
 
-- `herdr-app check mods/aio-update` passes and the card shows `Claude Code <version>` with `latest ✓`.
-- `mods/aio-update/updater.sh status` prints JSON with `installed`, `latest`, `herdr`, `outside`.
-- `updater.sh restart <terminal>` on an idle Claude terminal makes it exit and come back with
-  `claude --resume <same id>` and the conversation history visible.
-- With a fake newer `latest`, the card shows `Update X` highlighted, a toast appears, and the dialog lists
-  every agent with ↻.
+---
+
+## aio-usage — Usage tab
+
+### What you see
+Header "Agent usage" with ↻. Then:
+- **Plan limits** card: `5 hours` and `Weekly` bars with % and reset time (`HH:MM`, or `Day HH:MM`). Groups
+  `CLAUDE` / `CLAUDE · <ACCOUNT>` (one per account with data) and `CODEX`. Without data: a hint to set the statusLine.
+- `Total`: tokens of all agents and the Claude cost.
+- **Active sessions (n)** and **Outside Herdr (n)**: a card per agent: status dot, tab or session name, model
+  (`opus 5.5`), space or folder (`· <account>` when not default), a context bar `42% · 318k / 1M`, then
+  `11M tok · $6.84 · 1 sub-agent`. Codex cards carry a `CODEX` tag and `cost n/a`. Click ⇒ `pane.focus`.
+- **MCP servers** card: per folder, groups Active / Failed / Needs login / Disabled (collapsible; active and
+  failed open), kind (`claude.ai`, `remote`, `local`), "checked N min ago".
+- **Plugins** card: Installed (open) and Built-in (folded), green dot when enabled, version or 🔒.
+
+### How it behaves
+- `usage.sh` every 15 s while the window is visible; MCP (`mcp.sh`, ~8 s) every 5 min; plugins every minute.
+- Per Claude session: transcript `<account dir>/projects/*/<id>.jsonl` plus `subagents/*.jsonl`, deduplicated
+  by message id, tokens per model; context = last main-thread usage. The statusLine snapshot
+  (`<account dir>/statusline-cache/<id>.json`, written by `statusline.sh`) wins for context %, window and cost.
+- Cost when no snapshot: list prices per MTok in `main.js` (cache writes 1.25× / 2× input, fast mode ×2).
+- Codex: each `codex` process, its open `rollout-*.jsonl` (`lsof`), last `token_count` event:
+  `total_token_usage`, `last_token_usage.input_tokens` as context, `model_context_window`, `rate_limits`
+  (`primary` = 5 h, `secondary` = weekly).
+
+### Built from
+- `usage.sh`, `session-usage.jq`, `codex-usage.jq`, `statusline.sh`, `mcp.sh` (`claude mcp list`, names only,
+  never commands or URLs), `plugins.sh` (`claude plugin list --json`), `main.js`.
+- statusLine in `~/.claude/settings.json`: `bash ~/.config/herdr-app/mods/aio-usage/statusline.sh`, refresh 60 s.
+  `statusline.sh` writes to `${CLAUDE_CONFIG_DIR:-~/.claude}/statusline-cache/` so each account keeps its own.
+
+### Watch out
+- macOS bash is 3.2: no associative arrays (terminal map is a `"pid:terminal"` string).
+- `used_percentage` of the context is relative to the auto-compact threshold, not the full window.
+- Plan limits only change when an agent gets a reply.
+- Elements have no `.map()`: build a card in a variable and add children in a loop.
+
+### Done when
+- `usage.sh | jq` lists every running agent with `account`, plus `accounts`, `codex`, `codexLimits`.
+- The tab shows plan limits, one card per agent, MCP and plugin cards.
+
+---
+
+## aio-repos — Repo tab
+
+### What you see
+Header "Repositories", a primary **Pull all** button (tooltip explains it) and ↻ (tooltip: last fetch).
+Filter `All | Needs attention (n)`, a one-line summary `7 repos · 1 changed · 1 behind` (plus "Fetching…").
+One row per repo: dot (green clean, yellow changes / ahead / no upstream, red behind / fetch error /
+rebase-merge), the repo name, chips `~3` (uncommitted), `+1` (untracked), `↑2`, `↓4`; second line: branch and
+the parent folder. Hover shows `×` (hide). A pull result card lists updated / failed / skipped with reasons.
+A **Watched folders** card with `+`, `remove`, and the hidden repos to show again.
+
+### How it behaves
+- Watched folders: saved ones, else the Herdr spaces' folders, else the terminals' working folders (not home);
+  nested folders are dropped. `repos.sh scan <depth 5> <roots>` (skips node_modules, vendor, .venv, dist, build, .next, Pods).
+- Local status every 30 s; on load: status first, then `fetch`; fetch again every 15 min or on ↻; rescan every 10 min.
+- `fetch`: 4 in parallel, 60 s timeout, `GIT_TERMINAL_PROMPT=0`, ssh `BatchMode`; failures shown per repo.
+- **Pull all**: fetch, then `git pull --ff-only` on each repo that is clean, has an upstream and no rebase/merge.
+- Click a repo ⇒ `tab.new {folder, name}`.
+- Settings `data/aio-repos.json`: `{roots, hidden, depth}`, written with `writeTextFile` (expected snapshot).
+
+### Watch out
+- Don't count repos without a status yet as "needs attention".
+- Never merge, rebase, stash or reset.
+
+### Done when
+- `repos.sh status <repo>` prints branch, ahead/behind, dirty, untracked, state; the tab lists every repo.
+
+---
+
+## aio-accounts — Accounts tab
+
+### What you see
+Header "Claude accounts", `+ Account`, a primary `+ Agent` (default account) and ↻. An inline form for a name
+(letters, numbers, `-`, `_`, max 24) with a "reuse settings" checkbox, Save / Cancel. One card per account:
+dot (green logged in), name, `DEFAULT` tag (accent border), `+ Agent` or a primary `Log in`; email · org
+(or "not logged in" in yellow); 5h and 7d mini bars; "n agents". Hover: Make default, Rename, Remove (asks
+"Sure?" first).
+
+### How it behaves
+- An account is a `CLAUDE_CONFIG_DIR` folder; `default` is `~/.claude` (with `~/.claude.json`); others live in
+  `~/.claude-accounts/<name>` with their own `.claude.json`. List in `data/aio-accounts.json`:
+  `{accounts: [{name, dir}], defaultAccount, share}`.
+- `accounts.sh status` every 30 s: login from `.claude.json` → `oauthAccount` (email, org), live interactive
+  sessions in `<dir>/sessions`, plan limits from the freshest `<dir>/statusline-cache` snapshot.
+- Add: `accounts.sh init <dir> [share]` then `tab.new {argv: ["env", "CLAUDE_CONFIG_DIR=<dir>", "claude"]}` so the
+  person types `/login`. Share: copy `settings.json`, write `.claude.json` with only `mcpServers`, symlink
+  `CLAUDE.md`, `RTK.md`, `skills`, `agents`, `commands`, `plugins`, `output-styles`. Never copy login or history.
+- `+ Agent` ⇒ `tab.new` in the focused folder with that account (`claude` for default).
+- Rename changes only the label; Remove only drops it from the list; the folder stays.
+- `accounts.sh dirs` (`name<TAB>dir`) is what aio-usage and aio-update read.
+
+### Watch out
+- `tab.new {argv}` runs inside the person's interactive shell, which stays open after the agent exits.
+- The account of a running claude can be read from its environment (`ps eww -p <pid>`), and its session file
+  sits in that account's `sessions/` folder.
+- claude.ai connectors belong to each account and must be connected again there.
+
+### Done when
+- `accounts.sh status` lists `default` with email, org and limits; a new account appears as "not logged in"
+  with `Log in`, and after `/login` shows its own email and limits.
+
+---
+
+## aio-tabs — tab strip
+
+- Props `{ stack, tabs: [{ id, label }] }`, read with `props()`. Active tab = the stack's `active` in the live
+  `layout()`. Click ⇒ `layout.select {stack, child}`. Equal-width tabs, the active one on `selected` in semibold.
+- Watch out: a stack's `"header": "tabs"` string is rejected by Herdr ("expected struct Header"); use a header
+  object with this mod.
