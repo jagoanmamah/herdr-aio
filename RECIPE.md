@@ -32,11 +32,13 @@ session files, `~/.claude.json`, the repositories you watch).
 
 ## aio-update — sidebar card + dialog
 
+![aio-update](docs/update.png)
+
 ### What you see
 - **Card** (38 px block, 10 px side padding): a 28 px row, 7 px radius, 1 px border; a 7 px status dot,
   the versions (`Claude 2.1.x · Codex 0.x`, or `Claude Code 2.1.x` without Codex) in 12 px, truncated, with a
   tooltip; a pill on the right: `✓` / `latest ✓` on `raised`, or highlighted on `solid` in semibold:
-  `Update Claude X`, `Update Codex X`, `<n> need restart`. Highlighted ⇒ `accent` border and `selected` background.
+  `Update` (the title then reads `Claude 2.1.337 → 2.1.340` or `Codex … → …`), or `<n> need restart`. Highlighted ⇒ `accent` border and `selected` background.
   Dot: `done` up to date, `accent` update, `working` restarts pending, `blocked` check failed, `idle` checking.
 - **Dialog** (640×520, `popover`): title "Update agents" with an `EN | ID` switch; a summary line for Claude
   and one for Codex; "Agents in Herdr" rows (terminal, session name, status, version, ↻ when old);

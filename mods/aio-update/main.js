@@ -16,7 +16,7 @@ const logFile = () => `${appHome()}/data/aio-update.log`;
 const TEXT = {
   en: {
     checking: "checking…", checkFailed: "check failed", latest: "latest ✓",
-    update: (v) => `Update ${v}`, needRestart: (n) => `${n} need restart`,
+    update: (v) => `Update ${v}`, updateShort: "Update", needRestart: (n) => `${n} need restart`,
     tooltip: "Click for agents & update",
     toastUpdateTitle: (v) => `Claude Code ${v} is available`,
     toastUpdateBody: (i) => `Installed ${i}. Click to update and resume every session.`,
@@ -38,7 +38,7 @@ const TEXT = {
   },
   id: {
     checking: "cek versi…", checkFailed: "gagal cek", latest: "terbaru ✓",
-    update: (v) => `Update ${v}`, needRestart: (n) => `${n} perlu restart`,
+    update: (v) => `Update ${v}`, updateShort: "Update", needRestart: (n) => `${n} perlu restart`,
     tooltip: "Klik untuk detail agent & update",
     toastUpdateTitle: (v) => `Claude Code ${v} tersedia`,
     toastUpdateBody: (i) => `Terpasang ${i}. Klik untuk update & lanjutkan semua sesi.`,
@@ -177,8 +177,9 @@ export default class ClaudeUpdate extends View {
     const name = s ? (a.cx ? `Claude ${s.installed} · Codex ${a.cx.installed}` : `Claude Code ${s.installed}`) : "Agents";
     if (s) title = name;
     if (this.error) { /* keep */ }
-    else if (s && a.needUpdate) { dot = t.accent; badge = T.update(`Claude ${s.latest}`); hot = true; }
-    else if (s && a.cxUpdate) { dot = t.accent; badge = T.update(`Codex ${a.cx.latest}`); hot = true; }
+    // update: the version change in the title, a short pill (the sidebar is narrow)
+    else if (s && a.needUpdate) { dot = t.accent; title = `Claude ${s.installed} → ${s.latest}`; badge = T.updateShort; hot = true; }
+    else if (s && a.cxUpdate) { dot = t.accent; title = `Codex ${a.cx.installed} → ${a.cx.latest}`; badge = T.updateShort; hot = true; }
     else if (s && a.restarts) { dot = t.working; badge = T.needRestart(a.restarts); hot = true; }
     else if (s) { dot = t.done; badge = a.cx ? "✓" : T.latest; }
 

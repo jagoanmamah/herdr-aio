@@ -103,6 +103,8 @@ so rename them there.
 
 ## aio-update — update & resume
 
+![Update card and dialog](docs/update.png)
+
 - The sidebar card shows the installed versions (`Claude 2.1.x · Codex 0.x`) and lights up when an update is out
   or agents still run an old version; a toast offers it. Click it for the dialog.
 - **Update & restart all**: `claude update` / `codex update` when needed, then for each agent:
