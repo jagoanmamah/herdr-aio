@@ -1,9 +1,19 @@
-# AIO recipe
+# AIO
 
-How the five AIO mods look, behave and are built, written so an agent can install them or rebuild them.
-For a plain install, follow the README. Herdr's own mod rules are in `~/.config/herdr-app/AGENTS.md`.
+Tools for running many Claude Code and Codex agents in Herdr. A small card at the bottom of the sidebar shows the
+agent versions and offers one-click update & resume of every agent. A right panel with three tabs shows
+**Usage** (plan limits, context, tokens and cost per agent, MCP servers, plugins), **Repo** (git status of every
+repository with a safe pull all) and **Accounts** (several Claude accounts side by side, each with its login and
+limits, and a new agent per account).
 
-![AIO panels](preview.png)
+![AIO](preview.png)
+
+This recipe covers five mods: `aio-update`, `aio-usage`, `aio-repos`, `aio-accounts`, `aio-tabs`. For a plain
+install, follow the README. Herdr's own mod rules are in `~/.config/herdr-app/AGENTS.md`.
+
+Before adding: these mods reach the network (registry.npmjs.org, your git remotes), run programs (`claude`,
+`codex`, `git`, `herdr-core`, `lsof`, `ps`) and read files outside their folder (Claude Code and Codex
+session files, `~/.claude.json`, the repositories you watch).
 
 ## Layout (shared by all mods)
 
