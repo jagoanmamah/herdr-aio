@@ -1,103 +1,170 @@
 # AIO — agent tools for Herdr
 
-AIO is a set of Herdr mods for people who run many coding agents: **Claude Code** and **Codex CLI**.
+AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding agents at once:
+**Claude Code** and **Codex CLI**. English / Bahasa Indonesia.
 
-| Mod | What it does |
-|---|---|
-| `aio-update` | Sidebar card + dialog: checks Claude Code and Codex versions, updates them, and restarts every agent in Herdr back into its own session (`claude --resume <id>`, `codex resume <id>`). Busy agents are waited for. |
-| `aio-usage` | Right panel "Usage": plan limits (Claude and Codex), context fill and tokens per agent, cost estimate for Claude, MCP servers and plugins. |
-| `aio-repos` | Right panel "Repo": every git repository under the watched folders, with a safe "pull all". |
-| `aio-tabs` | The Usage / Repo tab strip of the right panel. |
-
-Codex notes: Herdr reports no busy/idle state for Codex, so a Codex agent counts as idle once its session file
-has been quiet for 60 s. Codex usage is read from its session file (`~/.codex/sessions/**/rollout-*.jsonl`);
-Codex has no cost estimate (no price table). Antigravity has no official terminal CLI, so it is not supported.
-
-# Claude Code Update — a Herdr mod
-
-Update Claude Code and restart **all** your Claude agents in [Herdr](https://herdr.dev) with one click,
-each one resuming its own session (`claude --resume <id>`, original flags kept).
+| Mod | Where | What it does |
+|---|---|---|
+| `aio-update` | sidebar card + dialog | Checks Claude Code and Codex versions, updates them, and restarts every agent in Herdr back into its own session. |
+| `aio-usage` | right panel, **Usage** tab | Plan limits, context fill, tokens and cost per agent, MCP servers, plugins. |
+| `aio-repos` | right panel, **Repo** tab | Git status of every repository under the watched folders, with a safe "pull all". |
+| `aio-accounts` | right panel, **Accounts** tab | Several Claude accounts side by side: login, limits, new agent per account. |
+| `aio-tabs` | right panel header | The tab strip of the right panel. |
 
 ![preview](preview.png)
 
-- Sidebar card with the installed version; it lights up when an update is out, and a toast offers it.
-- The dialog lists every Claude agent in Herdr (plus the ones in other terminals, for a manual restart).
-- **Update & restart all**: `claude update`, then for each agent: wait until idle → `/exit` → resume.
-  Working agents are never interrupted. Runs in the background; the dialog can be closed.
-- English / Bahasa Indonesia.
+## Requirements
+
+- macOS, [Herdr](https://herdr.dev) (the app and `herdr-core`)
+- `bash`, `curl`, `jq` (`brew install jq`), `git`
+- Claude Code; Codex CLI is optional (used when installed)
 
 ## Install
 
-Ask the agent in your Herdr: *"add the herdr mod from https://github.com/&lt;owner&gt;/aio"*.
-It follows [RECIPE.md](RECIPE.md). Or by hand:
+The easy way: ask the agent in your Herdr *"install the herdr mods from https://github.com/jagoanmamah/herdr-aio,
+following its README"*. [RECIPE.md](RECIPE.md) describes the update card in detail for agents that rebuild it.
+By hand:
+
+**1. Copy and check the mods**
 
 ```sh
-cp -R mods/aio-update ~/.config/herdr-app/mods/
-herdr-app check ~/.config/herdr-app/mods/aio-update
-herdr-app do layout.clone '{"name":"main","as":"main-claude"}'
-# then add this block to the sidebar column of layouts/main-claude.json, before "sidebar-footer":
-#   { "id": "aio-update", "type": "block", "size": { "px": 38 }, "content": { "mod": "aio-update" } }
+git clone https://github.com/jagoanmamah/herdr-aio && cd herdr-aio
+for m in aio-update aio-usage aio-repos aio-accounts aio-tabs; do
+  cp -R "mods/$m" ~/.config/herdr-app/mods/
+  herdr-app check ~/.config/herdr-app/mods/$m
+done
+chmod +x ~/.config/herdr-app/mods/aio-*/*.sh
 ```
 
-Without the layout block it still works from the command palette:
-**Claude Code: check for update & restart all agents**.
+**2. Use your own copy of the layout** (shipped layouts are read-only)
 
-Requirements: `bash`, `curl`, `jq` (`brew install jq`), Claude Code, Herdr.
+```sh
+herdr-app do layout.clone '{"name":"main","as":"main-aio"}'
+herdr-app do layout.switch '{"name":"main-aio"}'
+```
 
-## What it touches
+**3. Add the blocks to `~/.config/herdr-app/layouts/main-aio.json`**
 
-It runs programs (`claude update`, `herdr-core`), reaches the network (registry.npmjs.org, to read the
-latest version), and reads `~/.claude/sessions/` (Claude Code's internal session files, which may change
-in future versions). Log: `~/.config/herdr-app/data/aio-update.log`.
+Sidebar card: in the sidebar column, just before `"sidebar-footer"`:
 
-## Second mod: Claude usage panel (`mods/aio-usage`)
+```json
+{ "id": "aio-update", "type": "block", "size": { "px": 38 }, "content": { "mod": "aio-update" } }
+```
 
-A right-hand column listing every Claude agent with its context fill (official % and tokens),
-total tokens of the session (main + sub-agents), estimated cost at API list price, plus the account's
-5-hour and weekly plan limits. Click an agent to open it.
+Right panel: as the last child of the root row (after the work area):
 
-- Needs a Claude Code `statusLine` in `~/.claude/settings.json` for plan limits and official context/cost:
-  `"statusLine": { "type": "command", "command": "bash ~/.config/herdr-app/mods/aio-usage/statusline.sh", "refreshInterval": 60 }`
-  (it also prints `ctx 28% · $12.40 · 5h 23% · 7d 41%` under each prompt). Without it the panel falls back to
-  the session transcripts (tokens and an estimated cost; no plan limits).
-- Layout block: `{ "id": "aio-usage", "type": "block", "size": { "px": 290 }, "min": 220, "max": 480, "content": { "mod": "aio-usage" } }`
-  as the last child of the layout root. Toggle it from the palette: "Claude usage: show / hide panel".
-- MCP servers: an "MCP servers" card lists, per folder of the running Claude sessions, the servers from `claude mcp list` grouped as active / failed / needs login / disabled (only names, never commands or URLs). The check takes several seconds, so it runs every 5 minutes or on ↻.
-- Plugins: a "Plugins" card from `claude plugin list --json` (installed plugins with version, built-in ones folded), refreshed every minute. Display only.
-- `rate_limits` is only sent for claude.ai subscription plans; the docs name Pro, Max and Ultra (Team works too).
+```json
+{
+  "id": "aio-right", "type": "stack", "active": "aio-usage",
+  "size": { "px": 290 }, "min": 220, "max": 480,
+  "header": {
+    "content": { "mod": "aio-tabs", "props": { "stack": "aio-right", "tabs": [
+      { "id": "aio-usage", "label": "Usage" },
+      { "id": "aio-repos", "label": "Repo" },
+      { "id": "aio-accounts", "label": "Accounts" }
+    ] } },
+    "height": 36, "position": "top"
+  },
+  "children": [
+    { "id": "aio-usage", "type": "block", "content": { "mod": "aio-usage" } },
+    { "id": "aio-repos", "type": "block", "content": { "mod": "aio-repos" } },
+    { "id": "aio-accounts", "type": "block", "content": { "mod": "aio-accounts" } }
+  ]
+}
+```
+
+Drop any tab you don't want (from both `tabs` and `children`). `herdr-app status` shows layout errors.
+
+**4. Claude Code statusLine** (for plan limits, exact context and cost). In `~/.claude/settings.json`:
+
+```json
+"statusLine": { "type": "command", "command": "bash ~/.config/herdr-app/mods/aio-usage/statusline.sh", "refreshInterval": 60 }
+```
+
+It also prints a short line under the prompt: `ctx 28% · $12.40 · 5h 23% · 7d 41%`.
+
+Every mod is also in the command palette (type *AIO*).
+
+## aio-update — update & resume
+
+- The sidebar card shows the installed versions (`Claude 2.1.x · Codex 0.x`) and lights up when an update is out
+  or agents still run an old version; a toast offers it. Click it for the dialog.
+- **Update & restart all**: `claude update` / `codex update` when needed, then for each agent:
+  wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
+  `claude --resume <id>` with its original flags, `codex resume <id>` (or `--last` in the same folder).
+  Working agents are never interrupted. It runs in the background; the dialog can be closed.
+- Agents of another Claude account are resumed with the same `CLAUDE_CONFIG_DIR`.
+- Agents outside Herdr are listed for a manual restart.
+- Herdr reports no busy/idle state for Codex, so a Codex agent counts as idle once its session file has been
+  quiet for 60 s.
+- `CLAUDE_UPDATE_CHANNEL=stable` compares with the npm `stable` tag instead of `latest`.
+- Log: `~/.config/herdr-app/data/aio-update.log`.
+
+## aio-usage — Usage tab
+
+- **Plan limits**: 5-hour and weekly use with reset time, per Claude account and for Codex.
+  Green below 60%, yellow from 60%, red from 85%.
+- **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),
+  estimated cost. Click an agent to focus it.
+- Cost is an estimate at API list price, not a bill; Codex shows tokens only (no price table).
+- **MCP servers**: health per folder (active, failed, needs login, disabled), checked every 5 minutes. Display only.
+- **Plugins**: installed and built-in plugins with their state, refreshed every minute. Display only.
+- Refresh: agents every 15 s while the window is visible. Plan limits change only when an agent gets a reply.
+
+## aio-repos — Repo tab
+
+- Every git repository under the watched folders: branch, uncommitted files (`~`), untracked files (`+`),
+  commits not pushed (`↑`), commits to pull (`↓`), rebase/merge/detached markers. Click a repo to open a tab there.
+- **Watched folders**: by default the folders of your Herdr spaces (or, when those are just home, where your
+  terminals are working). Add or remove folders in the panel. Hover a repo and click `×` to hide it.
+- Local status every 30 s, `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout, never asks for credentials).
+- **Pull all**: fetch, then `git pull --ff-only` on clean repos with an upstream. Repos with uncommitted changes,
+  no upstream or a rebase/merge in progress are skipped. It never merges, rebases, stashes or resets.
+- Settings: `~/.config/herdr-app/data/aio-repos.json`.
+
+## aio-accounts — Accounts tab
+
+Several Claude Code accounts side by side. Each account is its own `CLAUDE_CONFIG_DIR` folder
+(`~/.claude-accounts/<name>`) with its own login, sessions and history; the normal `~/.claude` is `default`.
+Agents of different accounts run at the same time, each on its own plan limits.
+
+- **+ Account**: type a name; the folder is created and a tab opens with Claude in that account: type `/login`.
+  With "reuse settings" on, the new account gets `settings.json` (statusLine, enabled plugins), user MCP servers,
+  and links to `CLAUDE.md`, skills, agents, commands and plugins of the main account. Login and history are
+  never copied. claude.ai connectors (Drive, Gmail, ...) belong to each account and are connected again there.
+- Each account shows its email and organization, plan limits and how many agents use it.
+- **+ Agent** on an account opens a new Claude tab with it; the header **+ Agent** uses the default account.
+- Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
+- A running agent stays on its account: its history lives in that account's folder.
+- List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
+- If several accounts belong to one organization, check its policy before using them for the same work.
+
+## What AIO touches
+
+- Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
+- Network: registry.npmjs.org (latest versions) and your git remotes (`git fetch` / `pull`).
+- Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
+  and Codex session files (`~/.codex/sessions`). These are not public formats and may change.
+- Writes only its own files: `~/.config/herdr-app/data/aio-*`, `~/.claude*/statusline-cache/`, and the account
+  folders you create. MCP names are shown, never their commands or URLs.
+
+## Troubleshooting
+
+- **A panel is empty or shows an error**: `herdr-app check ~/.config/herdr-app/mods/<mod>` and `herdr-app status`.
+- **"jq is not installed"**: `brew install jq`.
+- **Codex not detected**: AIO looks in `PATH`, Homebrew, nvm, volta, fnm and bun folders.
+- **Plan limits empty**: the statusLine (step 4) is missing, or no agent has replied since it was added.
+- **An update run seems stuck**: it waits for busy agents; see `~/.config/herdr-app/data/aio-update.log`.
+
+## Uninstall
+
+```sh
+rm -rf ~/.config/herdr-app/mods/aio-* ~/.config/herdr-app/data/aio-*
+herdr-app do layout.switch '{"name":"main"}'
+```
+
+and remove the `statusLine` entry from `~/.claude/settings.json`. Account folders in `~/.claude-accounts/` are kept.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-
-## aio-repos (Repo tab in the right column)
-
-Every git repository under the watched folders in one list: branch, uncommitted files (●), untracked files (+),
-commits not pushed (↑) and commits to pull (↓), plus rebase/merge/detached markers. Click a repo to open a tab there.
-
-- **Watched folders**: by default the folders of your Herdr spaces (or, when those are just home, where your
-  terminals are working). Add or remove folders in the panel; saved to `~/.config/herdr-app/data/aio-repos.json`
-  together with hidden repos and the scan depth (default 5). Nothing is hard-coded.
-- **Refresh**: local status every 30 s, `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout each,
-  never prompts for credentials). A failed fetch is shown on that repo only.
-- **Pull all**: fetch, then `git pull --ff-only` on clean repos with an upstream. Repos with uncommitted changes,
-  no upstream or a rebase/merge in progress are skipped. It never merges, rebases, stashes or resets.
-- `aio-tabs` is the small header mod that draws the Usage | Repo tabs (props: `stack`, `tabs`).
-
-Layout: the right column is a stack:
-`{"id":"aio-right","type":"stack","header":{"content":{"mod":"aio-tabs","props":{"stack":"aio-right","tabs":[{"id":"aio-usage","label":"Usage"},{"id":"aio-repos","label":"Repo"}]}},"height":36,"position":"top"},"active":"aio-usage","size":{"px":290},"children":[{"id":"aio-usage","type":"block","content":{"mod":"aio-usage"}},{"id":"aio-repos","type":"block","content":{"mod":"aio-repos"}}]}`
-
-## aio-accounts (Akun tab)
-
-Several Claude Code accounts side by side. Each account is its own `CLAUDE_CONFIG_DIR` folder
-(`~/.claude-accounts/<name>`) with its own login, sessions and history; the normal `~/.claude` is "default".
-
-- **+ Account**: type a name; the folder is created and a tab opens with Claude in that account so you can `/login`.
-  With "reuse settings" on, it gets `settings.json` (statusLine, enabled plugins), user MCP servers, and links to
-  `CLAUDE.md`, skills, agents, commands and plugins of the main account. Login and history are never copied.
-- Each account shows its email/org, plan limits (5h / weekly) and how many agents use it.
-- **+ Agent** opens a new Claude tab with that account (header button: the default account).
-- Make default, rename, remove (removing only takes it off the list; the folder stays).
-- The list lives in `~/.config/herdr-app/data/aio-accounts.json`, per user.
-- The other AIO mods follow accounts: Usage shows plan limits per account and the account of each agent;
-  the updater resumes each agent with the same `CLAUDE_CONFIG_DIR`, where its history lives.
+MIT, see [LICENSE](LICENSE).
