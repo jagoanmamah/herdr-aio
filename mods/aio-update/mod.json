@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "overlay": { "width": 640, "height": 520 },
+  "palette": [
+    { "title": "AIO: check agent updates & restart agents", "command": "mod.open", "args": { "name": "aio-update" }, "words": "aio claude codex update upgrade restart resume agents" }
+  ]
+}

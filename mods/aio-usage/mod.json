@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "AIO: show agent usage", "command": "layout.select", "args": { "stack": "aio-right", "child": "aio-usage" }, "words": "aio claude codex usage token cost context quota" },
+    { "title": "AIO: show / hide right panel", "command": "layout.toggle", "args": { "id": "aio-right" }, "words": "aio panel right sidebar" }
+  ]
+}

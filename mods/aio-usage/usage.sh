@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Backend of the aio-usage Herdr mod.
+#   usage.sh   -> JSON: one entry per running Claude Code session (Herdr terminal or not) with its
+#                 token totals per model (main + sub-agents, deduplicated by message id), current
+#                 context size and model. Cost and percentages are computed in main.js.
+set -uo pipefail
+unset HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# Codex may live in a node version manager folder that a GUI app's PATH does not include
+for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.volta/bin "$HOME"/.local/share/fnm/aliases/default/bin "$HOME"/.bun/bin; do
+  [ -x "$d/codex" ] && PATH="$PATH:$d"
+done
+export PATH
+HC="$(command -v herdr-core || command -v hc || echo "$HOME/.local/bin/herdr-core")"
+# Claude accounts: "name<TAB>config dir" (aio-accounts), else only the default ~/.claude
+ACCTS="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/aio-accounts/accounts.sh"
+account_dirs() { if [ -x "$ACCTS" ]; then "$ACCTS" dirs; else printf 'default\t%s\n' "$HOME/.claude"; fi; }
+command -v jq >/dev/null || { echo '{"error":"jq is not installed (brew install jq)"}'; exit 0; }
+
+# "pid:terminal" pairs for Claude running in Herdr terminals (bash 3.2: no associative arrays)
+TERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+    "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+      'select(.foreground.argv[0] // "" | test("(^|/)claude$")) | "\(.foreground.pid):\($t)"'
+  done | tr '\n' ' ')"
+term_of() { local x="${TERMS##* $1:}"; [ "$x" = "$TERMS" ] && return; echo "${x%% *}"; }
+
+out="[]"; accts="[]"
+while IFS=$'\t' read -r ACCOUNT CDIR; do
+SESS="$CDIR/sessions"; PROJ="$CDIR/projects"; CACHE="$CDIR/statusline-cache"   # cache written by statusline.sh
+for f in "$SESS"/*.json; do
+  [ -f "$f" ] || continue
+  pid=$(jq -r .pid "$f"); kill -0 "$pid" 2>/dev/null || continue
+  [ "$(jq -r .kind "$f")" = "interactive" ] || continue
+  sid=$(jq -r .sessionId "$f")
+  tr=$(ls "$PROJ"/*/"$sid".jsonl 2>/dev/null | head -1)
+  main='{"model":null,"context":0,"messages":0,"byModel":[]}'
+  subs='{"byModel":[]}'
+  if [ -n "$tr" ]; then
+    main=$(jq -s -c -f "$HERE/session-usage.jq" "$tr" 2>/dev/null || echo "$main")
+    sd="${tr%.jsonl}/subagents"
+    if ls "$sd"/*.jsonl >/dev/null 2>&1; then
+      subs=$(cat "$sd"/*.jsonl | jq -s -c -f "$HERE/session-usage.jq" 2>/dev/null || echo "$subs")
+    fi
+  fi
+  sl=null
+  [ -f "$CACHE/$sid.json" ] && sl=$(jq -c '{captured_at, model: .model.id,
+      ctxPct: .context_window.used_percentage, ctxSize: .context_window.context_window_size,
+      ctxTokens: ((.context_window.current_usage // {}) | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)),
+      cost: .cost.total_cost_usd}' "$CACHE/$sid.json" 2>/dev/null || echo null)
+  out=$(jq -c --argjson o "$out" --argjson m "$main" --argjson s "$subs" --argjson sl "$sl" --arg term "$(term_of "$pid")" --arg acct "$ACCOUNT" \
+    '$o + [{pid, sessionId, name, cwd, status, version, account: $acct, terminal: ($term | select(. != "") // null),
+            model: ($sl.model // $m.model), context: $m.context, messages: $m.messages,
+            byModel: $m.byModel, subagents: $s.byModel, statusline: $sl}]' "$f")
+done
+# plan limits of this account: its freshest statusline snapshot that carries rate_limits
+arl=null
+if ls "$CACHE"/*.json >/dev/null 2>&1; then
+  arl=$(jq -s -c 'map(select(.rate_limits != null)) | sort_by(.captured_at) | last
+                 | if . then .rate_limits + {captured_at} else null end' "$CACHE"/*.json 2>/dev/null || echo null)
+fi
+accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --argjson rl "${arl:-null}" '$a + [{name:$n, rateLimits:$rl}]' <<<null)
+done < <(account_dirs)
+rl=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0].rateLimits else (map(select(.name=="default"))[0].rateLimits // .[0].rateLimits // null) end' <<<"$accts")
+# ---------- Codex CLI (optional): every running codex process and the rollout file it writes ----------
+cx="[]"; cxrl=null
+if command -v codex >/dev/null; then
+  CXTERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+      "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+        'select([.foreground.argv[0:2][]? // ""] | any(test("(^|/)codex(\\.js)?$"))) | "\(.foreground.pid):\($t)"'
+    done | tr '\n' ' ')"
+  for pid in $(pgrep -x codex 2>/dev/null); do
+    f=""; for p in $pid $(pgrep -P "$pid" 2>/dev/null); do
+      f=$(lsof -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '/rollout-.*\.jsonl$' | head -1); [ -n "$f" ] && break
+    done
+    x="${CXTERMS##* $pid:}"; term=""; [ "$x" != "$CXTERMS" ] && term="${x%% *}"
+    ppid_=$(ps -o ppid= -p "$pid" | tr -d ' '); [ -z "$term" ] && { x="${CXTERMS##* $ppid_:}"; [ "$x" != "$CXTERMS" ] && term="${x%% *}"; }
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+    u='{}'; [ -n "$f" ] && u=$(jq -s -c -f "$HERE/codex-usage.jq" "$f" 2>/dev/null || echo '{}')
+    cx=$(jq -c --argjson c "$cx" --argjson u "$u" --argjson pid "$pid" --arg term "$term" --arg cwd "$cwd" \
+      '$c + [$u + {agent:"codex", pid:$pid, terminal:($term | select(. != "") // null), cwd:($u.cwd // $cwd)}]' <<<null)
+  done
+  cxrl=$(jq -c '[.[] | select(.rateLimits != null) | .rateLimits] | last // null' <<<"$cx")
+fi
+jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxrl "$cxrl" --argjson now "$(date +%s)" \
+  --argjson accts "$accts" '{now: $now, rateLimits: $rl, accounts: $accts, sessions: $s, codex: $cx, codexLimits: $cxrl}'
+

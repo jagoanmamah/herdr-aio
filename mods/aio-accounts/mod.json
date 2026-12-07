@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "AIO: Claude accounts", "command": "layout.select", "args": { "stack": "aio-right", "child": "aio-accounts" }, "words": "aio claude account accounts login profile config dir" }
+  ]
+}

@@ -1,0 +1,226 @@
+// AIO accounts for Herdr: several Claude Code accounts side by side, each one a CLAUDE_CONFIG_DIR folder.
+// Add / rename / remove accounts here (saved in <app home>/data/aio-accounts.json), log in, see each
+// account's plan limits and agents, and open a new agent with any account. Data: accounts.sh.
+
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { exec, run, theme, appHome, home, shared, checking, window, focused, spaces, readTextFile, writeTextFile } from "herdr";
+
+const NAME = "aio-accounts";
+const script = () => `${appHome()}/mods/${NAME}/accounts.sh`;
+const file = () => `${appHome()}/data/aio-accounts.json`;
+const GREEN = "#22c55e", YELLOW = "#facc15", RED = "#ef4444";
+
+const TEXT = {
+  en: {
+    title: "Claude accounts", add: "+ Account", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
+    agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, def: "default", makeDefault: "Make default", rename: "Rename",
+    remove: "Remove", sure: "Sure?", save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
+    share: "Reuse settings, MCP, plugins, skills and CLAUDE.md of the main account",
+    badName: "Use letters, numbers, - or _ (max 24).", taken: "That name is already used.",
+    noLimits: "limits shown after its first reply", h5: "5h", d7: "7d",
+    hint: "Each account is its own Claude login. New agents open with the default account; use + Agent on an account for another one. Removing an account only takes it off this list; its folder stays.",
+    main: "main (~/.claude)",
+  },
+  id: {
+    title: "Akun Claude", add: "+ Akun", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
+    agents: (n) => `${n} agent`, def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
+    remove: "Hapus", sure: "Yakin?", save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
+    share: "Pakai setelan, MCP, plugin, skill dan CLAUDE.md dari akun utama",
+    badName: "Pakai huruf, angka, - atau _ (maks 24).", taken: "Nama itu sudah dipakai.",
+    noLimits: "kuota tampil setelah balasan pertama", h5: "5j", d7: "7h",
+    hint: "Tiap akun punya login Claude sendiri. Agent baru memakai akun bawaan; pakai + Agent di akun lain untuk akun itu. Hapus hanya mengeluarkan akun dari daftar; foldernya tetap ada.",
+    main: "utama (~/.claude)",
+  },
+};
+
+export default class AioAccounts extends View {
+  init(_props, cx) {
+    this.cfg = { accounts: [], defaultAccount: "default", share: true };
+    this.cfgText = null;
+    this.status = null;
+    this.form = null;          // { mode: "add" | "rename", target, error }
+    this.confirm = null;       // account name waiting for a second click on Remove
+    this.hover = null;
+    this.input = InputState.new({ placeholder: "kantor / work" });
+    this.input.on("submit", (_e, cx) => this.submit(cx));
+    this.input.on("change", (_e, cx) => { if (this.form) this.form.error = null; cx.notify(); });
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      try {
+        this.cfgText = await readTextFile(file());
+        if (this.cfgText) this.cfg = { ...this.cfg, ...JSON.parse(this.cfgText) };
+      } catch (_e) { /* keep defaults */ }
+      this.refresh(cx);
+    });
+    cx.timer.every(30000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
+  }
+
+  T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
+
+  refresh(cx) {
+    if (this.loading) return;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(script(), ["status"], { timeout: 30000 });
+        const d = JSON.parse(r.stdout);
+        if (d.error) throw new Error(d.error);
+        this.status = d; this.error = null;
+      } catch (e) { this.error = String(e?.message ?? e); }
+      this.loading = false;
+      cx.notify();
+    });
+  }
+
+  async save(patch) {
+    const next = { ...this.cfg, ...patch };
+    const text = JSON.stringify(next, null, 2) + "\n";
+    await exec("/bin/mkdir", ["-p", `${appHome()}/data`]);
+    try { await writeTextFile(file(), text, this.cfgText); }
+    catch (_e) { this.cfgText = await readTextFile(file()); await writeTextFile(file(), text, this.cfgText); }
+    this.cfg = next; this.cfgText = text;
+  }
+
+  dirOf(name) {
+    if (name === "default") return `${home()}/.claude`;
+    return this.cfg.accounts.find((a) => a.name === name)?.dir ?? null;
+  }
+
+  // A new tab running claude with that account, in the folder you are working in.
+  openAgent(name, label) {
+    const dir = this.dirOf(name);
+    const folder = focused()?.cwd || spaces().find((s) => s.active)?.folder || home();
+    const argv = name === "default" ? ["claude"] : ["env", `CLAUDE_CONFIG_DIR=${dir}`, "claude"];
+    run("tab.new", { name: label ?? `claude · ${name}`, folder, argv });
+  }
+
+  startForm(mode, target) {
+    this.form = { mode, target, error: null };
+    this.input.set_value(mode === "rename" ? target : "");
+    this.input.focus();
+  }
+
+  submit(cx) {
+    const T = this.T(), f = this.form;
+    if (!f) return;
+    const name = this.input.value().trim();
+    if (!/^[A-Za-z0-9_-]{1,24}$/.test(name)) { f.error = T.badName; cx.notify(); return; }
+    const used = name === "default" || this.cfg.accounts.some((a) => a.name === name && a.name !== f.target);
+    if (used) { f.error = T.taken; cx.notify(); return; }
+    cx.spawn(async (cx) => {
+      if (f.mode === "add") {
+        const dir = `${home()}/.claude-accounts/${name}`;
+        await exec(script(), ["init", dir, ...(this.cfg.share ? ["share"] : [])], { timeout: 30000 });
+        await this.save({ accounts: [...this.cfg.accounts, { name, dir }] });
+        this.openAgent(name, `login · ${name}`);   // log in there with /login
+      } else {
+        const accounts = this.cfg.accounts.map((a) => (a.name === f.target ? { ...a, name } : a));
+        const defaultAccount = this.cfg.defaultAccount === f.target ? name : this.cfg.defaultAccount;
+        await this.save({ accounts, defaultAccount });
+      }
+      this.form = null;
+      this.input.blur();
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
+
+  remove(cx, name) {
+    if (this.confirm !== name) { this.confirm = name; cx.notify(); return; }
+    this.confirm = null;
+    cx.spawn(async (cx) => {
+      await this.save({
+        accounts: this.cfg.accounts.filter((a) => a.name !== name),
+        defaultAccount: this.cfg.defaultAccount === name ? "default" : this.cfg.defaultAccount,
+      });
+      this.refresh(cx);
+    });
+  }
+
+  setDefault(cx, name) { cx.spawn(async (cx) => { await this.save({ defaultAccount: name }); cx.notify(); }); }
+
+  bar(t, label, w) {
+    const p = Math.max(0, Math.min(100, w?.used_percentage ?? 0));
+    const color = p >= 85 ? RED : p >= 60 ? YELLOW : GREEN;
+    return h_flex().flex_1().gap(5).items_center().text_size(10.5)
+      .child(div().flex_none().w(18).text_color(t.dim).child(label))
+      .child(div().flex_1().h(4).rounded(2).bg(t.hover).child(div().h_full().rounded(2).bg(color).w(`${p}%`)))
+      .child(div().flex_none().w(28).text_color(t.muted).child(w ? `${Math.round(p)}%` : "—"));
+  }
+
+  link(t, id, label, onClick, color) {
+    return div().id(id).flex_none().text_size(10.5).text_color(color ?? t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => onClick(cx)).child(label);
+  }
+
+  button(t, id, label, onClick, primary) {
+    return div().id(id).flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
+      .when(primary, (el) => el.bg(t.accent).text_color(t.accent_foreground))
+      .when(!primary, (el) => el.border_1().border_color(t.border).text_color(t.muted))
+      .hover((s) => s.opacity(0.85)).on_click((_e, cx) => onClick(cx)).child(label);
+  }
+
+  accountCard(t, a) {
+    const T = this.T(), isDefault = this.cfg.defaultAccount === a.name, main = a.name === "default";
+    const hovered = this.hover === a.name, rl = a.rateLimits;
+    const who = a.loggedIn ? [a.email, a.org].filter(Boolean).join(" · ") : T.notLogged;
+    return v_flex().id(`aa-${a.name}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
+      .border_color(isDefault ? t.accent : t.border)
+      .on_hover((h, cx) => { this.hover = h ? a.name : (this.hover === a.name ? null : this.hover); cx.notify(); })
+      .child(h_flex().gap(7).items_center()
+        .child(div().flex_none().size(7).rounded(4).bg(a.loggedIn ? GREEN : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(a.name))
+        .when(isDefault, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(9.5).text_color(t.muted).child(T.def.toUpperCase())))
+        .child(a.loggedIn
+          ? this.button(t, `aa-new-${a.name}`, T.newAgent, () => this.openAgent(a.name), false)
+          : this.button(t, `aa-login-${a.name}`, T.login, () => this.openAgent(a.name, `login · ${a.name}`), true)))
+      .child(div().text_size(10.5).text_color(a.loggedIn ? t.muted : YELLOW).truncate().tooltip(main ? T.main : a.dir).child(who))
+      .when(a.loggedIn, (el) => el.child(rl
+        ? h_flex().gap(10).child(this.bar(t, T.h5, rl.five_hour)).child(this.bar(t, T.d7, rl.seven_day))
+        : div().text_size(10.5).text_color(t.dim).child(T.noLimits)))
+      .child(h_flex().gap(10).items_center()
+        .child(div().flex_1().text_size(10.5).text_color(t.dim).child(T.agents(a.agents)))
+        .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name))))
+        .when(hovered && !main, (el) => el
+          .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); }))
+          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? T.sure : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))));
+  }
+
+  formCard(t) {
+    const T = this.T(), f = this.form;
+    return v_flex().gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.accent)
+      .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${f.target}`).toUpperCase()))
+      .child(Input.new(this.input).h(30).px(8).rounded(6).border_1().border_color(f.error ? RED : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+      .when(Boolean(f.error), (el) => el.child(div().text_size(10.5).text_color(RED).child(f.error)))
+      .when(f.mode === "add", (el) => el.child(h_flex().id("aa-share").gap(7).items_start().cursor_pointer()
+        .on_click((_e, cx) => cx.spawn(async (cx) => { await this.save({ share: !this.cfg.share }); cx.notify(); }))
+        .child(div().flex_none().mt(1).size(12).rounded(3).border_1().border_color(this.cfg.share ? t.accent : t.border)
+          .bg(this.cfg.share ? t.accent : t.background).text_size(9).text_color(t.accent_foreground).flex().justify_center()
+          .child(this.cfg.share ? "✓" : ""))
+        .child(div().flex_1().text_size(10.5).text_color(t.muted).child(T.share))))
+      .child(h_flex().gap(6).justify_end()
+        .child(this.button(t, "aa-cancel", T.cancel, (cx) => { this.form = null; this.input.blur(); cx.notify(); }, false))
+        .child(this.button(t, "aa-save", T.save, (cx) => this.submit(cx), true)));
+  }
+
+  render(cx) {
+    const t = theme(), T = this.T();
+    const list = this.status?.accounts ?? [];
+    return v_flex().id("aa-board").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+      .child(h_flex().h(46).flex_none().px(14).gap(8).items_center()
+        .child(div().flex_1().text_size(13).font_semibold().child(T.title))
+        .child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add"); cx.notify(); }, false))
+        .child(div().id("aa-quick").flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
+          .bg(t.accent).text_color(t.accent_foreground).hover((s) => s.opacity(0.85))
+          .tooltip(`${T.newAgent} · ${this.cfg.defaultAccount}`)
+          .on_click(() => this.openAgent(this.cfg.defaultAccount)).child(T.newAgent))
+        .child(div().id("aa-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => this.refresh(cx)).child("↻")))
+      .child(v_flex().id("aa-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
+        .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
+        .when(Boolean(this.form), (el) => el.child(this.formCard(t)))
+        .children(list.map((a) => this.accountCard(t, a)))
+        .child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint)));
+  }
+}

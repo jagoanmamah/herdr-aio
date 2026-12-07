@@ -1,0 +1,370 @@
+// AIO agent usage panel for Herdr (right column): Claude Code and, when running, Codex CLI.
+// Plan limits (5-hour / weekly) and, per Claude agent: context fill, total tokens of the session
+// (main + sub-agents) and its cost. Data: usage.sh (transcripts + statusline.sh snapshots).
+
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { exec, agents, run, theme, appHome, shared, checking, window } from "herdr";
+
+const NAME = "aio-usage";
+const script = () => `${appHome()}/mods/${NAME}/usage.sh`;
+const mcpScript = () => `${appHome()}/mods/${NAME}/mcp.sh`;
+const MCP_EVERY = 5 * 60 * 1000;
+const pluginScript = () => `${appHome()}/mods/${NAME}/plugins.sh`;
+const PLUGINS_EVERY = 60 * 1000;
+const MCP_COLOR = { connected: "#22c55e", auth: "#facc15", failed: "#ef4444", disabled: null, unknown: null };
+
+// List prices per million tokens (Claude API docs, 2026-11). Cache writes: 1.25x input (5 min), 2x (1 h).
+const PRICE = {
+  "claude-fable-5-2": [8, 40, 0.20], "claude-mythos-5-2": [8, 40, 0.20],
+  "claude-fable-5-1": [10, 50, 0.25], "claude-mythos-5-1": [10, 50, 0.25],
+  "claude-fable-5": [10, 50, 1.0], "claude-mythos-5": [10, 50, 1.0],
+  "claude-opus-5-5": [4, 20, 0.20], "claude-opus-5": [5, 25, 0.50],
+  "claude-opus-4-8": [5, 25, 0.50], "claude-opus-4-7": [5, 25, 0.50], "claude-opus-4-6": [5, 25, 0.50],
+  "claude-sonnet-5-5": [2, 10, 0.10], "claude-sonnet-5": [2, 10, 0.20], "claude-sonnet-4-6": [3, 15, 0.30],
+  "claude-haiku-5-5": [0.10, 0.50, 0.01], "claude-haiku-4-5": [1, 5, 0.10],
+};
+const priceOf = (model) => {
+  if (!model) return null;
+  const key = Object.keys(PRICE).sort((a, b) => b.length - a.length).find((k) => model.startsWith(k));
+  return key ? PRICE[key] : null;
+};
+
+function usageCost(rows) {
+  let usd = 0, known = true;
+  for (const r of rows ?? []) {
+    const p = priceOf(r.model);
+    if (!p) { known = false; continue; }
+    const k = r.speed === "fast" ? 2 : 1;
+    const [inp, out, read] = p;
+    usd += k * (r.input * inp + r.output * out + r.cacheRead * read + r.cacheWrite5m * inp * 1.25 + r.cacheWrite1h * inp * 2) / 1e6;
+  }
+  return { usd, known };
+}
+const tokensOf = (rows) => (rows ?? []).reduce((n, r) => n + r.input + r.output + r.cacheRead + r.cacheWrite5m + r.cacheWrite1h, 0);
+
+const TEXT = {
+  en: {
+    title: "Claude usage", plan: "Plan limits", h5: "5 hours", d7: "Weekly", resets: "resets",
+    noPlan: "Shown after the next Claude reply (needs the statusLine).",
+    active: (n) => `Active sessions (${n})`, outside: "Outside Herdr", total: "Total",
+    tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", noData: "no reply yet",
+    estimated: "≈ list price", days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    hint: "Click an agent to open it. Cost is an estimate at API list price, not your bill.",
+    mcp: "MCP servers", mcpActive: (a, n) => `${a} active / ${n}`, mcpChecking: "checking…",
+    mcpGroups: { connected: "Active", failed: "Failed", auth: "Needs login", disabled: "Disabled", unknown: "Unknown" },
+    kinds: { connector: "claude.ai", remote: "remote", local: "local" },
+    mcpChecked: (m) => m < 1 ? "checked just now" : `checked ${m} min ago`,
+    mcpNote: "As a new Claude session in this folder would see them. Running sessions keep what they loaded at start.",
+    plugins: "Plugins", plInstalled: "Installed", plBuiltin: "Built-in", plOn: "on", plOff: "off", plLocked: "locked by your organization",
+    plCount: (on, n) => `${on} on / ${n}`,
+    noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
+  },
+  id: {
+    title: "Pemakaian Claude", plan: "Kuota paket", h5: "5 jam", d7: "Mingguan", resets: "reset",
+    noPlan: "Tampil setelah balasan Claude berikutnya (butuh statusLine).",
+    active: (n) => `Sesi aktif (${n})`, outside: "Di luar Herdr", total: "Total",
+    tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", noData: "belum ada balasan",
+    estimated: "≈ harga API", days: ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"],
+    hint: "Klik agent untuk membukanya. Biaya = perkiraan harga API, bukan tagihan.",
+    mcp: "Server MCP", mcpActive: (a, n) => `${a} aktif / ${n}`, mcpChecking: "memeriksa…",
+    mcpGroups: { connected: "Aktif", failed: "Gagal", auth: "Perlu login", disabled: "Nonaktif", unknown: "Tidak diketahui" },
+    kinds: { connector: "claude.ai", remote: "remote", local: "lokal" },
+    mcpChecked: (m) => m < 1 ? "dicek barusan" : `dicek ${m} menit lalu`,
+    mcpNote: "Sesuai yang dilihat sesi Claude baru di folder ini. Sesi yang sudah berjalan memakai yang dimuat saat dibuka.",
+    plugins: "Plugin", plInstalled: "Terpasang", plBuiltin: "Bawaan", plOn: "aktif", plOff: "mati", plLocked: "dikunci organisasi",
+    plCount: (on, n) => `${on} aktif / ${n}`,
+    noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
+  },
+};
+
+const fmtTok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
+const fmtUsd = (n) => `$${n >= 100 ? n.toFixed(0) : n.toFixed(2)}`;
+const pad = (n) => String(n).padStart(2, "0");
+
+export default class ClaudeUsage extends View {
+  init(_props, cx) {
+    this.data = null;
+    this.error = null;
+    this.mcp = null;
+    this.plugins = null;
+    this.plOpen = { installed: true, builtin: false };
+    this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
+    if (checking()) return;
+    this.refresh(cx);
+    cx.timer.every(15000, (cx) => {
+      if (window()?.visible === false) return;
+      this.refresh(cx);
+      if (!this.mcp || Date.now() - this.mcp.checked_at * 1000 > MCP_EVERY) this.refreshMcp(cx);
+      if (!this.plugins || Date.now() - this.plugins.checked_at * 1000 > PLUGINS_EVERY) this.refreshPlugins(cx);
+    });
+  }
+
+  T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
+
+  refresh(cx) {
+    if (this.loading) return;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(script(), [], { timeout: 30000 });
+        const d = JSON.parse(r.stdout);
+        if (d.error) throw new Error(d.error);
+        this.data = d; this.error = null;
+      } catch (e) { this.error = String(e?.message ?? e); }
+      this.loading = false;
+      if (!this.mcp && this.data) this.refreshMcp(cx);
+      if (!this.plugins && this.data) this.refreshPlugins(cx);   // first MCP check as soon as folders are known
+      cx.notify();
+    });
+  }
+
+  // MCP health per folder of the running Claude sessions (claude mcp list, ~8 s, so every 5 min)
+  refreshMcp(cx) {
+    const folders = [...new Set((this.data?.sessions ?? []).map((s) => s.cwd).filter(Boolean))];
+    if (this.mcpLoading || folders.length === 0) return;
+    this.mcpLoading = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(mcpScript(), folders, { timeout: 120000 });
+        const d = JSON.parse(r.stdout);
+        if (!d.error) this.mcp = d;
+      } catch (_e) { /* keep the last result */ }
+      this.mcpLoading = false;
+      cx.notify();
+    });
+  }
+
+  refreshPlugins(cx) {
+    if (this.plLoading) return;
+    this.plLoading = true;
+    const folder = (this.data?.sessions ?? []).map((s) => s.cwd).find(Boolean) ?? "";
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(pluginScript(), folder ? [folder] : [], { timeout: 30000 });
+        const d = JSON.parse(r.stdout);
+        if (!d.error) this.plugins = d;
+      } catch (_e) { /* keep the last result */ }
+      this.plLoading = false;
+      cx.notify();
+    });
+  }
+
+  pluginsCard(t) {
+    const T = this.T(), list = this.plugins?.plugins;
+    const card = v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().items_center()
+        .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(T.plugins.toUpperCase()))
+        .when(Boolean(list), (el) => el.child(div().text_size(11).text_color(t.dim)
+          .child(T.plCount(list.filter((x) => x.enabled).length, list.length)))));
+    if (!list) return card.child(div().text_size(11.5).text_color(t.dim).child(T.mcpChecking));
+    for (const [key, label] of [["installed", T.plInstalled], ["builtin", T.plBuiltin]]) {
+      const group = list.filter((x) => x.builtin === (key === "builtin"));
+      if (!group.length) continue;
+      const open = this.plOpen[key];
+      card.child(h_flex().id(`cu-pl-${key}`).gap(6).items_center().cursor_pointer()
+        .on_click((_e, cx) => { this.plOpen[key] = !open; cx.notify(); })
+        .child(div().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
+        .child(div().flex_1().text_size(11.5).text_color(t.muted).child(`${label} (${group.length})`)));
+      if (open) card.children(group.map((x) => h_flex().gap(6).pl(16).items_center().text_size(11.5)
+        .child(div().flex_none().size(7).rounded(4).bg(x.enabled ? "#22c55e" : t.dim))
+        .child(div().flex_1().truncate().text_color(x.enabled ? t.foreground : t.muted)
+          .tooltip([x.summary, x.builtin ? null : x.source, x.locked ? T.plLocked : null].filter(Boolean).join(" · ") || x.name)
+          .child(x.name))
+        .child(div().flex_none().text_size(10).text_color(t.dim)
+          .child(x.version ? `v${x.version}` : (x.locked ? "🔒" : (x.enabled ? T.plOn : T.plOff))))));
+    }
+    return card;
+  }
+
+  mcpCard(t) {
+    const T = this.T(), m = this.mcp;
+    const head = h_flex().items_center().gap(6)
+      .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(T.mcp.toUpperCase()))
+      .child(div().id("cu-mcp-reload").text_size(11).text_color(t.dim).cursor_pointer()
+        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshMcp(cx))
+        .child(this.mcpLoading ? T.mcpChecking : "↻"));
+    const card = v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border).child(head);
+    if (!m) return card.child(div().text_size(11.5).text_color(t.dim).child(T.mcpChecking));
+
+    const many = m.folders.length > 1;
+    for (const f of m.folders) {
+      const active = f.servers.filter((x) => x.state === "connected").length;
+      card.child(h_flex().text_size(11.5)
+        .child(div().flex_1().truncate().text_color(t.foreground).child(many ? f.folder.split("/").pop() : T.mcpActive(active, f.servers.length)))
+        .when(many, (el) => el.child(div().text_color(t.muted).child(T.mcpActive(active, f.servers.length)))));
+      for (const state of ["connected", "failed", "auth", "disabled", "unknown"]) {
+        const list = f.servers.filter((x) => x.state === state);
+        if (!list.length) continue;
+        const key = `${f.folder}|${state}`;
+        const open = this.mcpOpen[key] ?? this.mcpOpen[state];
+        card.child(h_flex().id(`cu-mcp-${key}`).gap(6).items_center().cursor_pointer()
+          .on_click((_e, cx) => { this.mcpOpen[key] = !open; cx.notify(); })
+          .child(div().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
+          .child(div().flex_none().size(7).rounded(4).bg(MCP_COLOR[state] ?? t.dim))
+          .child(div().flex_1().text_size(11.5).text_color(t.muted).child(`${T.mcpGroups[state]} (${list.length})`)));
+        if (open) card.children(list.map((x) => h_flex().gap(6).pl(16).text_size(11.5)
+          .child(div().flex_1().truncate().text_color(state === "connected" ? t.foreground : t.muted)
+            .tooltip(x.detail).child(x.name))
+          .child(div().flex_none().text_size(10).text_color(t.dim).child(T.kinds[x.kind] ?? x.kind))));
+      }
+    }
+    const mins = Math.floor((Date.now() / 1000 - m.checked_at) / 60);
+    return card.child(div().text_size(10.5).text_color(t.dim).tooltip(T.mcpNote).child(T.mcpChecked(mins)));
+  }
+
+  resetText(epoch) {
+    if (!epoch) return "";
+    const T = this.T(), d = new Date(epoch * 1000), now = new Date();
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return d.toDateString() === now.toDateString() ? hm : `${T.days[d.getDay()]} ${hm}`;
+  }
+
+  bar(t, pct, h = 5) {
+    const p = Math.max(0, Math.min(100, pct ?? 0));
+    const color = p >= 85 ? "#ef4444" : p >= 60 ? "#facc15" : "#22c55e";  // bright red / yellow / green
+    return div().w_full().h(h).rounded(h).bg(t.raised).child(div().h_full().rounded(h).bg(color).w(`${p}%`));
+  }
+
+  planCard(t) {
+    const T = this.T(), rl = this.data?.rateLimits;
+    const line = (label, w) => v_flex().gap(4)
+      .child(h_flex().text_size(11.5)
+        .child(div().flex_1().text_color(t.foreground).child(label))
+        .child(div().text_color(t.muted).child(w ? `${Math.round(w.used_percentage)}%` : "—")))
+      .child(this.bar(t, w?.used_percentage))
+      .child(div().text_size(10.5).text_color(t.dim).child(w?.resets_at ? `${T.resets} ${this.resetText(w.resets_at)}` : ""));
+    const cl = this.data?.codexLimits;
+    const cxw = (w) => w && typeof w.used_percent === "number"
+      ? { used_percentage: w.used_percent, resets_at: typeof w.resets_at === "number" ? w.resets_at : null } : null;
+    const sub = (label) => div().pt(2).text_size(10.5).font_semibold().text_color(t.dim).child(label);
+    let card = v_flex().gap(10).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .child(div().text_size(11).font_semibold().text_color(t.muted).child(T.plan.toUpperCase()));
+    // several Claude accounts (aio-accounts): one group per account that has limits
+    const accts = (this.data?.accounts ?? []).filter((x) => x.rateLimits);
+    if (accts.length > 1) {
+      for (const x of accts) card = card.child(sub(`CLAUDE · ${x.name.toUpperCase()}`))
+        .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day));
+    } else {
+      card = card.when(Boolean(cl), (el) => el.child(sub("CLAUDE")))
+        .when(!rl, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan)))
+        .when(Boolean(rl), (el) => el.child(line(T.h5, rl.five_hour)).child(line(T.d7, rl.seven_day)));
+    }
+    return card
+      .when(Boolean(cl), (el) => el.child(sub("CODEX"))
+        .when(Boolean(cxw(cl.primary)), (e) => e.child(line(T.h5, cxw(cl.primary))))
+        .when(Boolean(cxw(cl.secondary)), (e) => e.child(line(T.d7, cxw(cl.secondary)))));
+  }
+
+  agentCard(t, s, herdrAgent) {
+    const T = this.T(), sl = s.statusline;
+    const all = [...(s.byModel ?? []), ...(s.subagents ?? [])];
+    const tokens = tokensOf(all);
+    const est = usageCost(all);
+    const cost = sl?.cost ?? est.usd;
+    const ctxPct = sl?.ctxPct ?? null;
+    const ctxTok = sl?.ctxTokens || s.context;
+    const ctxSize = sl?.ctxSize ?? 1000000;
+    const status = herdrAgent?.status ?? (s.status === "busy" ? "working" : "idle");
+    const title = herdrAgent ? (herdrAgent.pane_name ?? herdrAgent.tab_name) : (s.name ?? s.sessionId.slice(0, 8));
+    const where = (herdrAgent ? herdrAgent.space_name : (s.cwd ?? "").split("/").pop())
+      + (s.account && s.account !== "default" ? ` · ${s.account}` : "");
+    const model = (s.model ?? "").replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
+    const hasSub = (s.subagents ?? []).some((r) => r.output > 0);
+
+    return v_flex().id(`cu-a-${s.sessionId}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
+      .border_color(herdrAgent?.focused ? t.accent : t.border)
+      .when(Boolean(herdrAgent), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover))
+        .on_click(() => run("pane.focus", { terminal: herdrAgent.address })))
+      .child(h_flex().gap(7).items_center()
+        .child(div().flex_none().size(7).rounded(4).bg(t[status] ?? t.idle))
+        .child(div().flex_1().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(model)))
+      .child(div().text_size(10.5).text_color(t.dim).truncate().child(where))
+      .child(tokens === 0 && !sl?.ctxTokens
+        ? div().text_size(11).text_color(t.dim).child(T.noData)
+        : v_flex().gap(4)
+          .child(h_flex().text_size(11)
+            .child(div().flex_1().text_color(t.muted).child(T.ctx))
+            .child(div().text_color(t.foreground).child(
+              `${ctxPct != null ? Math.round(ctxPct) + "% · " : ""}${fmtTok(ctxTok)} / ${fmtTok(ctxSize)}`)))
+          .child(this.bar(t, ctxPct ?? (ctxTok / ctxSize) * 100, 4))
+          .child(h_flex().gap(6).text_size(11).text_color(t.muted)
+            .child(div().child(`${fmtTok(tokens)} ${T.tok}`))
+            .child(div().text_color(t.dim).child("·"))
+            .child(div().text_color(t.foreground).child(`${est.known || sl?.cost != null ? "" : "≥"}${fmtUsd(cost)}`))
+            .when(hasSub, (el) => el.child(div().text_color(t.dim).child("·"))
+              .child(div().child(T.sub((s.subagents ?? []).filter((r) => r.output > 0).length))))));
+  }
+
+  codexCard(t, c, herdrAgent) {
+    const T = this.T(), tok = c.tokens ?? {};
+    const status = herdrAgent?.status ?? "idle";
+    const title = herdrAgent ? (herdrAgent.pane_name ?? herdrAgent.tab_name) : `codex ${c.pid}`;
+    const where = herdrAgent ? herdrAgent.space_name : (c.cwd ?? "").split("/").pop();
+    const size = c.contextWindow ?? 0, used = c.context ?? 0;
+    return v_flex().id(`cu-cx-${c.pid}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
+      .border_color(herdrAgent?.focused ? t.accent : t.border)
+      .when(Boolean(herdrAgent), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover))
+        .on_click(() => run("pane.focus", { terminal: herdrAgent.address })))
+      .child(h_flex().gap(7).items_center()
+        .child(div().flex_none().size(7).rounded(4).bg(t[status] ?? t.idle))
+        .child(div().flex_1().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+        .child(div().flex_none().px(4).rounded(3).bg(t.hover).text_size(9.5).text_color(t.muted).child("CODEX"))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.model ?? "")))
+      .child(div().text_size(10.5).text_color(t.dim).truncate().child(where))
+      .child(!tok.total
+        ? div().text_size(11).text_color(t.dim).child(T.noData)
+        : v_flex().gap(4)
+          .when(size > 0, (el) => el
+            .child(h_flex().text_size(11)
+              .child(div().flex_1().text_color(t.muted).child(T.ctx))
+              .child(div().text_color(t.foreground).child(`${Math.round((used / size) * 100)}% · ${fmtTok(used)} / ${fmtTok(size)}`)))
+            .child(this.bar(t, (used / size) * 100, 4)))
+          .child(h_flex().gap(6).text_size(11).text_color(t.muted)
+            .child(div().child(`${fmtTok(tok.total)} ${T.tok}`))
+            .child(div().text_color(t.dim).child("·"))
+            .child(div().text_color(t.dim).tooltip("Codex: no list price table").child(T.noCost))));
+  }
+
+  render(cx) {
+    const t = theme(), T = this.T(), d = this.data;
+    const byAddr = Object.fromEntries(agents().map((a) => [a.address, a]));
+    const sessions = d?.sessions ?? [];
+    const inHerdr = sessions.filter((s) => s.terminal && byAddr[s.terminal]);
+    const outside = sessions.filter((s) => !(s.terminal && byAddr[s.terminal]));
+    const totalCost = sessions.reduce((n, s) => {
+      const all = [...(s.byModel ?? []), ...(s.subagents ?? [])];
+      return n + (s.statusline?.cost ?? usageCost(all).usd);
+    }, 0);
+    const codex = d?.codex ?? [];
+    const cxIn = codex.filter((c) => c.terminal && byAddr[c.terminal]);
+    const cxOut = codex.filter((c) => !(c.terminal && byAddr[c.terminal]));
+    const totalTok = sessions.reduce((n, s) => n + tokensOf([...(s.byModel ?? []), ...(s.subagents ?? [])]), 0)
+      + codex.reduce((n, c) => n + (c.tokens?.total ?? 0), 0);
+
+    const section = (label) => div().pt(4).text_size(11).font_semibold().text_color(t.muted).child(label.toUpperCase());
+
+    return v_flex().id("cu-usage").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+      .child(h_flex().h(46).flex_none().px(14).items_center()
+        .child(div().flex_1().text_size(13).font_semibold().child(T.title2))
+        .child(div().id("cu-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => this.refresh(cx)).child("↻")))
+      .child(v_flex().id("cu-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
+        .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
+        .child(this.planCard(t))
+        .child(h_flex().px(2).text_size(11).text_color(t.muted)
+          .child(div().flex_1().child(T.total))
+          .child(div().child(`${fmtTok(totalTok)} ${T.tok} · ${fmtUsd(totalCost)}`)))
+        .child(section(T.active(inHerdr.length + cxIn.length)))
+        .children(inHerdr.map((s) => this.agentCard(t, s, byAddr[s.terminal])))
+        .children(cxIn.map((c) => this.codexCard(t, c, byAddr[c.terminal])))
+        .when(outside.length + cxOut.length > 0, (el) => el.child(section(`${T.outside} (${outside.length + cxOut.length})`))
+          .children(outside.map((s) => this.agentCard(t, s, null)))
+          .children(cxOut.map((c) => this.codexCard(t, c, null))))
+        .child(div().pt(4).child(this.mcpCard(t)))
+        .child(this.pluginsCard(t))
+        .child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint)));
+  }
+}

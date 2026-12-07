@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Backend of the aio-update Herdr mod (part of AIO). Agents: Claude Code and, when installed, Codex CLI.
+#
+#   updater.sh status              JSON: installed + latest Claude Code version, Claude sessions
+#                                  inside Herdr (restartable) and outside Herdr (manual).
+#   updater.sh run [--no-update]   `claude update` when a newer version exists, then restart every
+#                                  outdated Claude session in Herdr and resume the SAME session
+#                                  (claude --resume <id>). Busy agents are waited for, never interrupted.
+#   updater.sh restart <terminal>  Restart + resume one Herdr terminal (for testing).
+#
+# Codex: installed vs npm @openai/codex, `codex update`, and every Codex in a Herdr terminal that was
+# started before the installed codex changed is restarted with `codex resume <id>` (else --last, same folder).
+# Needs: bash, curl, jq, herdr-core, claude (codex optional). Log: ~/.config/herdr-app/data/aio-update.log
+# Env:   CLAUDE_UPDATE_CHANNEL=latest|stable  (npm dist-tag to compare with, default latest)
+set -uo pipefail
+
+# `hc send` from inside a Herdr terminal wraps text in <hc from=...>; without these vars it types plain text.
+unset HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET
+export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+# Codex may live in a node version manager folder that a GUI app's PATH does not include
+for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.volta/bin "$HOME"/.local/share/fnm/aliases/default/bin "$HOME"/.bun/bin; do
+  [ -x "$d/codex" ] && PATH="$PATH:$d"
+done
+export PATH
+HC="$(command -v herdr-core || command -v hc || echo "$HOME/.local/bin/herdr-core")"
+CLAUDE="$(command -v claude || echo "$HOME/.local/bin/claude")"
+SESS="$HOME/.claude/sessions"   # default account; others: aio-accounts (CLAUDE_CONFIG_DIR folders)
+ACCTS="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/aio-accounts/accounts.sh"
+account_dirs() { if [ -x "$ACCTS" ]; then "$ACCTS" dirs; else printf 'default\t%s\n' "$HOME/.claude"; fi; }
+# the session file of a claude pid, in whichever account folder it lives
+find_sess() { local n d; while IFS=$'\t' read -r n d; do [ -f "$d/sessions/$1.json" ] && { echo "$d/sessions/$1.json"; return; }; done < <(account_dirs); }
+# "name<TAB>dir" of the account a session file belongs to
+acct_of() { local n d; while IFS=$'\t' read -r n d; do case "$1" in "$d"/sessions/*) printf '%s\t%s\n' "$n" "$d"; return ;; esac; done < <(account_dirs); }
+LOG="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/aio-update.log"
+CHANNEL="${CLAUDE_UPDATE_CHANNEL:-latest}"
+CODEX="$(command -v codex || true)"
+
+fail_json() { printf '{"error":"%s"}\n' "$1"; exit 0; }
+
+installed() { "$CLAUDE" --version 2>/dev/null | awk '{print $1; exit}'; }
+latest() {
+  curl -fsS --max-time 15 https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags \
+    | jq -r --arg c "$CHANNEL" '.[$c] // empty'
+}
+# ver_lt A B -> true when A < B
+ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+
+# Herdr terminals whose foreground program is claude: "terminal pid"
+herdr_claude() {
+  "$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+    "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+      'select(.foreground.argv[0] // "" | test("(^|/)claude$")) | "\($t) \(.foreground.pid)"'
+  done
+}
+
+# ---------- Codex ----------
+cx_installed() { [ -n "$CODEX" ] && "$CODEX" --version 2>/dev/null | awk '{print $NF; exit}'; }
+cx_latest() { curl -fsS --max-time 15 https://registry.npmjs.org/-/package/@openai/codex/dist-tags | jq -r '.latest // empty'; }
+# when the installed codex last changed (an update rewrites it)
+cx_mtime() { local p; p=$(realpath "$CODEX" 2>/dev/null || echo "$CODEX"); stat -f %m "$p" 2>/dev/null || echo 0; }
+# seconds since a process started (macOS ps has no etimes)
+age_of() { ps -o etime= -p "$1" 2>/dev/null | awk '{n=split($1,a,/[-:]/); s=0; if(n==4)s=a[1]*86400+a[2]*3600+a[3]*60+a[4]; else if(n==3)s=a[1]*3600+a[2]*60+a[3]; else s=a[1]*60+a[2]; print s}'; }
+# Herdr terminals whose foreground program is codex (native binary or the npm codex.js wrapper): "terminal pid"
+herdr_codex() {
+  [ -n "$CODEX" ] || return 0
+  "$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+    "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+      'select([.foreground.argv[0:2][]? // ""] | any(test("(^|/)codex(\\.js)?$"))) | "\($t) \(.foreground.pid)"'
+  done
+}
+# the session (UUID) a running codex writes to: its open rollout-*.jsonl (the process or its children)
+cx_session() {
+  local pids f; pids="$1 $(pgrep -P "$1" 2>/dev/null | tr '\n' ' ')"
+  for p in $pids; do
+    f=$(lsof -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '/rollout-.*\.jsonl$' | head -1)
+    [ -n "$f" ] && { basename "$f" .jsonl | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; return; }
+  done
+}
+cx_rollout() {   # path of the open rollout file, if any
+  local p f; for p in $1 $(pgrep -P "$1" 2>/dev/null); do
+    f=$(lsof -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '/rollout-.*\.jsonl$' | head -1)
+    [ -n "$f" ] && { echo "$f"; return; }
+  done
+}
+# Herdr reports no status for Codex: idle = Herdr says idle/done, or its session file is quiet for 60 s
+cx_idle() {   # terminal pid
+  local hs f m; hs=$("$HC" get "$1" --json 2>/dev/null | jq -r '.status.state // empty')
+  case "$hs" in idle|done) return 0 ;; working|blocked) return 1 ;; esac
+  f=$(cx_rollout "$2"); [ -z "$f" ] && return 0
+  m=$(stat -f %m "$f" 2>/dev/null || echo 0); [ $(( $(date +%s) - m )) -ge 60 ]
+}
+cx_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
+cx_outdated() { local m a; m=$(cx_mtime); a=$(age_of "$1"); [ -n "$a" ] && [ $(( $(date +%s) - a )) -lt "$m" ]; }
+cx_rows() {
+  local rows="[]"
+  while read -r t pid; do
+    [ -z "$t" ] && continue
+    local st sid old=false
+    if cx_idle "$t" "$pid"; then st=idle; else st=working; fi
+    sid=$(cx_session "$pid"); cx_outdated "$pid" && old=true
+    rows=$(jq -c --argjson r "$rows" --arg t "$t" --argjson pid "$pid" --arg st "$st" --arg sid "$sid" --argjson old $old \
+      '$r + [{terminal:$t, pid:$pid, status:$st, sessionId:(if $sid=="" then null else $sid end), outdated:$old}]' <<<null)
+  done < <(herdr_codex)
+  echo "$rows"
+}
+
+cmd_status() {
+  command -v jq >/dev/null || fail_json "jq is not installed (brew install jq)"
+  [ -x "$HC" ] || fail_json "herdr-core not found"
+  [ -x "$CLAUDE" ] || fail_json "claude not found"
+  local inst lat herdr_pids="" rows="[]" outside="[]" lang
+  inst=$(installed); lat=$(latest || true)
+  lang=$(defaults read -g AppleLanguages 2>/dev/null | sed -n 2p | tr -dc 'a-zA-Z-' | cut -c1-2)
+  [ -z "$lang" ] && lang=$(echo "${LANG:-en}" | cut -c1-2)
+  while read -r t pid; do
+    [ -z "$t" ] && continue
+    herdr_pids+=" $pid "
+    f=$(find_sess "$pid"); [ -n "$f" ] || continue
+    rows=$(jq -c --arg t "$t" --arg a "$(acct_of "$f" | cut -f1)" --argjson r "$rows" '$r + [{terminal:$t, pid, sessionId, version, status, name, account:$a}]' "$f")
+  done < <(herdr_claude)
+  for f in $(account_dirs | cut -f2 | while read -r d; do ls "$d"/sessions/*.json 2>/dev/null; done); do
+    [ -f "$f" ] || continue
+    pid=$(jq -r .pid "$f"); kill -0 "$pid" 2>/dev/null || continue
+    [[ "$herdr_pids" == *" $pid "* ]] && continue
+    [ "$(jq -r .kind "$f")" = "interactive" ] || continue
+    outside=$(jq -c --argjson o "$outside" '$o + [{pid, sessionId, version, status, name}]' "$f")
+  done
+  local codex=null
+  if [ -n "$CODEX" ]; then
+    codex=$(jq -cn --arg i "$(cx_installed)" --arg l "$(cx_latest || true)" --argjson h "$(cx_rows)" '{installed:$i, latest:$l, herdr:$h}')
+  fi
+  jq -n --arg i "$inst" --arg l "$lat" --arg lang "$lang" --argjson s "$rows" --argjson o "$outside" --argjson cx "$codex" \
+    '{installed:$i, latest:$l, systemLang:$lang, herdr:$s, outside:$o, codex:$cx}'
+}
+
+log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
+
+# The command line to resume with: same claude flags as before, minus any old resume/continue.
+resume_cmd() {   # info-json sid
+  jq -r --arg sid "$2" '
+    [.foreground.argv[1:][]] as $a
+    | reduce range(0; $a|length) as $i ({out: [], skip: false};
+        if .skip then .skip = false
+        elif ($a[$i] == "--resume" or $a[$i] == "-r") then .skip = (($a[$i+1] // "-") | startswith("-") | not)
+        elif ($a[$i] == "--continue" or $a[$i] == "-c" or ($a[$i] | startswith("--resume="))) then .
+        else .out += [$a[$i]] end)
+    | (["claude"] + .out + ["--resume", $sid]) | map(@sh) | join(" ")' <<<"$1"
+}
+
+restart_one() {   # terminal pid
+  local t=$1 pid=$2 f sid cwd st argv0 space tab info hs cmd
+  f=$(find_sess "$pid")
+  [ -n "$f" ] || { log "[$t] skip: no session data for pid $pid"; return 0; }
+  local adir; adir=$(acct_of "$f" | cut -f2)
+  sid=$(jq -r .sessionId "$f"); cwd=$(jq -r .cwd "$f")
+  # wait until the agent is idle (no limit: a working agent is never interrupted)
+  while kill -0 "$pid" 2>/dev/null; do
+    st=$(jq -r .status "$f" 2>/dev/null)
+    [ "$st" = "idle" ] && break
+    sleep 10
+  done
+  kill -0 "$pid" 2>/dev/null || { log "[$t] already exited, skip"; return 0; }
+
+  info=$("$HC" get "$t" --json)
+  argv0=$(jq -r '.argv[0]' <<<"$info")
+  space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info")
+  tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
+  cmd=$(resume_cmd "$info" "$sid")
+  # another account: resume with the same CLAUDE_CONFIG_DIR, where its transcript lives
+  [ -n "$adir" ] && [ "$adir" != "$HOME/.claude" ] && cmd="CLAUDE_CONFIG_DIR='$adir' $cmd"
+  hs=$(jq -r '.status.state // empty' <<<"$info")
+  case "$hs" in idle|done) ;; *) log "[$t] herdr status '$hs', retry later"; return 1 ;; esac
+
+  log "[$t] /exit (session $sid)"
+  "$HC" send "$t" "/exit" >/dev/null 2>&1 || { log "[$t] could not send /exit, retry later"; return 1; }
+  for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then   # fallback: ctrl+c twice
+    "$HC" keys "$t" ctrl+c ctrl+c >/dev/null 2>&1
+    for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  fi
+  if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: claude did not exit"; return 1; fi
+
+  if [[ "$argv0" =~ (^|/)claude$ ]]; then
+    # claude ran without a shell: its pane closed with it, so open a new one in the same tab
+    "$HC" run --bg --keep --no-parent --cwd "$cwd" \
+      ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} \
+      -- bash -lc "$cmd" >/dev/null
+    log "[$t] reopened in a new pane: $cmd"
+  else
+    sleep 1
+    "$HC" send "$t" "cd '$cwd' && $cmd" >/dev/null
+    log "[$t] OK: $cmd"
+  fi
+}
+
+cx_restart_one() {   # terminal pid
+  local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
+  # wait until Herdr sees the agent idle (a working agent is never interrupted)
+  while kill -0 "$pid" 2>/dev/null; do
+    cx_idle "$t" "$pid" && break
+    sleep 10
+  done
+  kill -0 "$pid" 2>/dev/null || { log "[$t] codex already exited, skip"; return 0; }
+  info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
+  space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
+  sid=$(cx_session "$pid"); cwd=$(cx_cwd "$pid")
+  if [ -n "$sid" ]; then cmd="codex resume $sid"; else cmd="codex resume --last"; fi
+  log "[$t] codex /quit (session ${sid:-unknown})"
+  "$HC" send "$t" "/quit" >/dev/null 2>&1 || { log "[$t] could not send /quit, retry later"; return 1; }
+  for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    "$HC" keys "$t" ctrl+c ctrl+c >/dev/null 2>&1
+    for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  fi
+  if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: codex did not exit"; return 1; fi
+  if [[ "$argv0" =~ (^|/)codex(\.js)?$ ]]; then
+    "$HC" run --bg --keep --no-parent ${cwd:+--cwd "$cwd"} \
+      ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} -- bash -lc "$cmd" >/dev/null
+    log "[$t] reopened in a new pane: $cmd"
+  else
+    sleep 1
+    "$HC" send "$t" "${cwd:+cd '$cwd' && }$cmd" >/dev/null
+    log "[$t] OK: $cmd"
+  fi
+}
+
+cmd_run() {
+  mkdir -p "$(dirname "$LOG")"; : > "$LOG"
+  log "=== start (channel $CHANNEL) ==="
+  local inst lat
+  inst=$(installed); lat=$(latest || true)
+  if [ "${1:-}" != "--no-update" ] && [ -n "$lat" ] && ver_lt "$inst" "$lat"; then
+    log "update $inst -> $lat"
+    "$CLAUDE" update 2>&1 | tee -a "$LOG"
+    inst=$(installed); log "installed now: $inst"
+  fi
+  if [ -n "$CODEX" ] && [ "${1:-}" != "--no-update" ]; then
+    local ci cl; ci=$(cx_installed); cl=$(cx_latest || true)
+    if [ -n "$cl" ] && ver_lt "$ci" "$cl"; then
+      log "codex update $ci -> $cl"
+      "$CODEX" update 2>&1 | tee -a "$LOG"
+      log "codex installed now: $(cx_installed)"
+    fi
+  fi
+  # restart only sessions older than the installed version; repeat until none is left
+  for _ in $(seq 1 360); do
+    local pending=0
+    while read -r t pid; do
+      [ -z "$t" ] && continue
+      v=$(jq -r .version "$(find_sess "$pid")" 2>/dev/null)
+      [ -n "$v" ] && ver_lt "$v" "$inst" || continue
+      restart_one "$t" "$pid" || pending=1
+    done < <(herdr_claude)
+    while read -r t pid; do
+      [ -z "$t" ] && continue
+      cx_outdated "$pid" || continue
+      cx_restart_one "$t" "$pid" || pending=1
+    done < <(herdr_codex)
+    [ $pending -eq 0 ] && break
+    sleep 10
+  done
+  log "=== done ==="
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  run) shift; cmd_run "$@" ;;
+  restart-codex) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); mkdir -p "$(dirname "$LOG")"; cx_restart_one "$1" "$pid" ;;
+  restart) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); restart_one "$1" "$pid" ;;
+  *) echo "usage: $0 status | run [--no-update] | restart <terminal>"; exit 2 ;;
+esac

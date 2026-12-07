@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "AIO: show repositories", "command": "layout.select", "args": { "stack": "aio-right", "child": "aio-repos" }, "words": "aio repo git branch pull fetch status repositories" }
+  ]
+}
