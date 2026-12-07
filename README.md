@@ -83,7 +83,23 @@ Drop any tab you don't want (from both `tabs` and `children`). `herdr-app status
 
 It also prints a short line under the prompt: `ctx 28% · $12.40 · 5h 23% · 7d 41%`.
 
-Every mod is also in the command palette (type *AIO*).
+### Command palette
+
+Type *AIO* in the palette:
+
+| Command | Does |
+|---|---|
+| AIO: check agent updates & restart agents | opens the update dialog |
+| AIO: show agent usage | shows the Usage tab |
+| AIO: show repositories | shows the Repo tab |
+| AIO: Claude accounts | shows the Accounts tab |
+| AIO: show / hide right panel | toggles the right panel |
+
+### Language
+
+English or Bahasa Indonesia: use the `EN | ID` switch in the update dialog (click the sidebar card). All AIO
+panels follow it. The default comes from the system language. Tab labels come from the layout (`tabs[].label`),
+so rename them there.
 
 ## aio-update — update & resume
 
@@ -139,6 +155,26 @@ Agents of different accounts run at the same time, each on its own plan limits.
 - List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
 - If several accounts belong to one organization, check its policy before using them for the same work.
 
+## Updating AIO
+
+```sh
+cd herdr-aio && git pull
+for m in aio-update aio-usage aio-repos aio-accounts aio-tabs; do cp -R "mods/$m/." ~/.config/herdr-app/mods/$m/; done
+chmod +x ~/.config/herdr-app/mods/aio-*/*.sh
+```
+
+Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app/data/aio-*` are kept.
+
+## Files AIO keeps
+
+| File | What |
+|---|---|
+| `~/.config/herdr-app/data/aio-repos.json` | watched folders, hidden repos, scan depth |
+| `~/.config/herdr-app/data/aio-accounts.json` | Claude accounts, default account, "reuse settings" |
+| `~/.config/herdr-app/data/aio-update.log` | log of the last update run |
+| `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost) |
+| `~/.claude-accounts/<name>/` | the folder of each extra Claude account |
+
 ## What AIO touches
 
 - Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
@@ -147,6 +183,23 @@ Agents of different accounts run at the same time, each on its own plan limits.
   and Codex session files (`~/.codex/sessions`). These are not public formats and may change.
 - Writes only its own files: `~/.config/herdr-app/data/aio-*`, `~/.claude*/statusline-cache/`, and the account
   folders you create. MCP names are shown, never their commands or URLs.
+
+## Tested with
+
+macOS, Herdr app 0.1.20 with herdr-core 0.1.23, Claude Code 2.1.337, Codex CLI 0.174.0.
+
+## Known limitations
+
+- AIO reads internal files of Claude Code and Codex. A new version may change them; a panel then shows less
+  (an empty list, missing numbers) until AIO is updated.
+- Codex has no idle state in Herdr: AIO waits until its session file is quiet for 60 s before a restart.
+  Codex usage was checked against sample session files; plan limits appear after its first reply.
+- Costs are estimates at API list price (Claude only). Tokens count from the start of a session; the cost from
+  the statusLine counts since the agent was opened or the last `/clear`.
+- Only agents running inside Herdr are restarted automatically; others are listed.
+- MCP servers and plugins are shown, not switched on or off.
+- Antigravity is not supported (no official terminal CLI).
+- Linux should mostly work but is untested (the scripts use macOS `stat -f`, `ps -o etime`, `lsof`).
 
 ## Troubleshooting
 
