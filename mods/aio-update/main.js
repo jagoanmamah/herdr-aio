@@ -32,6 +32,9 @@ const TEXT = {
     outside: (n) => `Outside Herdr (${n}) — restart by hand: /exit, then claude --resume <id>`,
     how: "Each agent: wait until idle → /exit → claude --resume <same session>, keeping its flags. Working agents are never interrupted.",
     running: "Running… working agents are waited for. You can close this dialog; it keeps going.",
+    waitingFor: "Waiting for", restartNow: "Restart now", stop: "Stop waiting",
+    restartNowTip: "Restarts it now. Its background tasks (a dev server, a long command) stop.",
+    why: (st) => st === "shell" ? "background task running" : st === "busy" ? "working" : st === "waiting" ? "waiting for your answer" : st,
     done: "Done. Every agent is back in its session on the new version.",
     recheck: "Check again", close: "Close",
     goUpdate: (v) => `Update to ${v} & restart all`, goRestart: (n) => `Restart ${n} agent(s)`, nothing: "Nothing to do",
@@ -54,6 +57,9 @@ const TEXT = {
     outside: (n) => `Di luar Herdr (${n}) — restart manual: /exit lalu claude --resume <id>`,
     how: "Tiap agent: tunggu idle → /exit → claude --resume <sesi yang sama>, flag-nya tetap. Agent yang sedang bekerja tidak diganggu.",
     running: "Berjalan… agent yang sedang bekerja ditunggu sampai idle. Dialog boleh ditutup, proses tetap jalan.",
+    waitingFor: "Menunggu", restartNow: "Restart sekarang", stop: "Berhenti menunggu",
+    restartNowTip: "Restart sekarang juga. Tugas latar belakangnya (server dev, perintah panjang) ikut berhenti.",
+    why: (st) => st === "shell" ? "ada tugas latar belakang" : st === "busy" ? "sedang bekerja" : st === "waiting" ? "menunggu jawaban Anda" : st,
     done: "Selesai. Semua agent sudah dilanjutkan dengan versi baru.",
     recheck: "Cek ulang", close: "Tutup",
     goUpdate: (v) => `Update ke ${v} & restart semua`, goRestart: (n) => `Restart ${n} agent`, nothing: "Tidak ada yang perlu",
@@ -82,6 +88,19 @@ function analyse(s) {
   const anyUpdate = needUpdate || cxUpdate;
   const restarts = (needUpdate ? s.herdr.filter((a) => verLt(a.version, s.latest)) : stale).length + cxRestart.length;
   return { needUpdate, target, stale, cx, cxUpdate, cxStale, anyUpdate, restarts, action: anyUpdate || restarts > 0 };
+}
+
+// agents the running update still waits for: "[tN] waiting: agent is X" with no later line saying it was handled
+function waitingFromLog(log) {
+  const state = {};
+  for (const line of (log ?? "").split("\n")) {
+    const m = line.match(/\[(t\d+)\] (.*)$/);
+    if (!m) continue;
+    const w = m[2].match(/^waiting: agent is (.+?) \(/);
+    if (w) state[m[1]] = w[1];
+    else if (/^(OK:|reopened|already exited|restart now|codex already exited)/.test(m[2])) delete state[m[1]];
+  }
+  return Object.entries(state).map(([terminal, st]) => ({ terminal, state: st }));
 }
 
 async function loadStatus() {
@@ -171,6 +190,24 @@ export default class ClaudeUpdate extends View {
     cx.notify();
   }
 
+  // one agent now, without waiting for idle (stops its background tasks); logs into the same file
+  restartNow(cx, terminal) {
+    this.forced = { ...(this.forced ?? {}), [terminal]: true };
+    cx.spawn(async (cx) => {
+      await hc(["run", "--bg", "--rm", "--no-parent", "--", script(), "restart", terminal, "--force"]);
+      cx.notify();
+    });
+  }
+
+  stopRun(cx) {
+    cx.spawn(async (cx) => {
+      await exec(script(), ["stop"], { timeout: 15000 });
+      this.log = (await readTextFile(logFile())) ?? "";
+      this.running = false; this.done = true;
+      cx.notify();
+    });
+  }
+
   // ---------- sidebar card ----------
   renderCard(t) {
     const s = this.status, a = analyse(s), T = this.T();
@@ -230,8 +267,16 @@ export default class ClaudeUpdate extends View {
     let body;
     if (this.running || this.done) {
       const lines = this.log.trim().split("\n").slice(-16).join("\n");
+      const waits = this.running ? waitingFromLog(this.log) : [];
       body = v_flex().flex_1().min_h(0).gap(6)
         .child(div().text_size(12).text_color(this.done ? t.done : t.working).child(this.done ? T.done : T.running))
+        .children(waits.map((w) => h_flex().gap(10).items_center().text_size(12)
+          .child(div().w(70).text_color(t.dim).child(w.terminal))
+          .child(div().flex_1().truncate().text_color(t.foreground).child(`${T.waitingFor}: ${T.why(w.state)}`))
+          .child(h_flex().id(`cu-now-${w.terminal}`).h(26).px(10).items_center().rounded(6).border_1().border_color(t.input)
+            .bg(t.raised).text_color(t.foreground).cursor_pointer().hover((st) => st.opacity(0.88))
+            .tooltip(T.restartNowTip)
+            .on_click((_e, cx) => this.restartNow(cx, w.terminal)).child(T.restartNow))))
         .child(div().id("cu-log").flex_1().min_h(0).overflow_y_scrollbar().p(8).rounded(6).bg(t.background)
           .font_family("Menlo").text_size(11).text_color(t.muted).child(lines));
     } else if (s) {
@@ -271,6 +316,7 @@ export default class ClaudeUpdate extends View {
       .child(body)
       .child(h_flex().justify_end().gap(8).text_size(12)
         .child(btn("cu-refresh", T.recheck, false, (_e, cx) => this.refresh(cx), !this.running))
+        .when(this.running, (el) => el.child(btn("cu-stop", T.stop, false, (_e, cx) => this.stopRun(cx))))
         .child(btn("cu-close", T.close, false, () => closeOverlay(props().overlay)))
         .when(!this.running && !this.done, (el) =>
           el.child(btn("cu-go", label, true, (_e, cx) => this.start(cx), Boolean(a?.action)))));

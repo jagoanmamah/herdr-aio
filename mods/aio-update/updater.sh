@@ -164,7 +164,7 @@ restart_one() {   # terminal pid
   # only an idle agent is restarted; any other state (busy, shell, waiting) is retried next round,
   # so one working agent never holds up the others
   st=$(jq -r .status "$f" 2>/dev/null)
-  if [ "$st" != "idle" ]; then waiting "$t" "$st"; return 1; fi
+  if [ "$st" != "idle" ] && [ -z "${FORCE:-}" ]; then waiting "$t" "$st"; return 1; fi
 
   info=$("$HC" get "$t" --json)
   argv0=$(jq -r '.argv[0]' <<<"$info")
@@ -179,7 +179,7 @@ restart_one() {   # terminal pid
   # another account: resume with the same CLAUDE_CONFIG_DIR, where its transcript lives
   [ -n "$adir" ] && [ "$adir" != "$HOME/.claude" ] && cmd="CLAUDE_CONFIG_DIR='$adir' $cmd"
   hs=$(jq -r '.status.state // empty' <<<"$info")
-  case "$hs" in idle|done) ;; *) log "[$t] herdr status '$hs', retry later"; return 1 ;; esac
+  case "$hs" in idle|done) ;; *) [ -z "${FORCE:-}" ] && { log "[$t] herdr status '$hs', retry later"; return 1; } ;; esac
 
   log "[$t] /exit (session $sid)"
   "$HC" send "$t" "/exit" >/dev/null 2>&1 || { log "[$t] could not send /exit, retry later"; return 1; }
@@ -206,7 +206,7 @@ restart_one() {   # terminal pid
 cx_restart_one() {   # terminal pid
   local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
   kill -0 "$pid" 2>/dev/null || { log "[$t] codex already exited, skip"; return 0; }
-  cx_idle "$t" "$pid" || { waiting "$t" "codex working"; return 1; }
+  cx_idle "$t" "$pid" || [ -n "${FORCE:-}" ] || { waiting "$t" "codex working"; return 1; }
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   sid=$(cx_session "$pid"); cwd=$(cx_cwd "$pid")
@@ -277,6 +277,12 @@ case "${1:-status}" in
   status) cmd_status ;;
   run) shift; cmd_run "$@" ;;
   restart-codex) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); mkdir -p "$(dirname "$LOG")"; cx_restart_one "$1" "$pid" ;;
-  restart) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); restart_one "$1" "$pid" ;;
+  restart) shift   # restart <terminal> [--force]: one agent now; --force does not wait for idle
+    [ "${2:-}" = "--force" ] && { FORCE=1; log "[$1] restart now (requested; its background tasks stop)"; }
+    pid=$("$HC" get "$1" --json | jq -r .foreground.pid)
+    if [ -n "$(find_sess "$pid")" ]; then restart_one "$1" "$pid"; else cx_restart_one "$1" "$pid"; fi ;;
+  stop) p=$(running_pid)   # stop a running "run" (waiting agents are left as they are)
+    [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }
+    rm -f "$LOCK"; log "stopped by request; agents still waiting were left as they are"; log "=== done ===" ;;
   *) echo "usage: $0 status | run [--no-update] | restart <terminal>"; exit 2 ;;
 esac
