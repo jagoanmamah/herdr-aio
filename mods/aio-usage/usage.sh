@@ -16,6 +16,8 @@ export PATH
 HC="$(command -v herdr-core || command -v hc || echo "$HOME/.local/bin/herdr-core")"
 # Claude accounts: "name<TAB>config dir" (aio-accounts), else only the default ~/.claude
 ACCTS="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/aio-accounts/accounts.sh"
+# name shown for the main account (~/.claude); its id stays "default"
+MAINNAME=$(jq -r '.mainName // empty' "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/aio-accounts.json" 2>/dev/null)
 account_dirs() { if [ -x "$ACCTS" ]; then "$ACCTS" dirs; else printf 'default\t%s\n' "$HOME/.claude"; fi; }
 command -v jq >/dev/null || { echo '{"error":"jq is not installed (brew install jq)"}'; exit 0; }
 
@@ -67,7 +69,8 @@ if ls "$CACHE"/*.json >/dev/null 2>&1; then
                  | if . then .rate_limits + {captured_at} else null end' "$CACHE"/*.json 2>/dev/null || echo null)
 fi
 accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson rl "${arl:-null}" \
-  '$a + [{name:$n, email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
+  --arg l "$([ "$ACCOUNT" = default ] && [ -n "$MAINNAME" ] && echo "$MAINNAME" || echo "$ACCOUNT")" \
+  '$a + [{name:$n, label:$l, email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
 done < <(account_dirs)
 rl=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0].rateLimits else (map(select(.name=="default"))[0].rateLimits // .[0].rateLimits // null) end' <<<"$accts")
 acct1=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0] else (map(select(.name=="default"))[0] // null) end' <<<"$accts")

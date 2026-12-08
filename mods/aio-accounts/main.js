@@ -58,6 +58,9 @@ export default class AioAccounts extends View {
 
   T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
 
+  // shown name: the main account (~/.claude) keeps the id "default" but can carry a name of your own
+  label(name) { return name === "default" ? (this.cfg.mainName || "default") : name; }
+
   refresh(cx) {
     if (this.loading) return;
     this.loading = true;
@@ -92,12 +95,12 @@ export default class AioAccounts extends View {
     const dir = this.dirOf(name);
     const folder = focused()?.cwd || spaces().find((s) => s.active)?.folder || home();
     const argv = name === "default" ? ["claude"] : ["env", `CLAUDE_CONFIG_DIR=${dir}`, "claude"];
-    run("tab.new", { name: label ?? `claude · ${name}`, folder, argv });
+    run("tab.new", { name: label ?? `claude · ${this.label(name)}`, folder, argv });
   }
 
   startForm(mode, target) {
     this.form = { mode, target, error: null };
-    this.input.set_value(mode === "rename" ? target : "");
+    this.input.set_value(mode === "rename" ? this.label(target) : "");
     this.input.focus();
   }
 
@@ -106,7 +109,9 @@ export default class AioAccounts extends View {
     if (!f) return;
     const name = this.input.value().trim();
     if (!/^[A-Za-z0-9_-]{1,24}$/.test(name)) { f.error = T.badName; cx.notify(); return; }
-    const used = name === "default" || this.cfg.accounts.some((a) => a.name === name && a.name !== f.target);
+    const main = f.mode === "rename" && f.target === "default";
+    const used = (!main && (name === "default" || name === this.cfg.mainName))
+      || this.cfg.accounts.some((a) => a.name === name && a.name !== f.target);
     if (used) { f.error = T.taken; cx.notify(); return; }
     cx.spawn(async (cx) => {
       if (f.mode === "add") {
@@ -114,6 +119,8 @@ export default class AioAccounts extends View {
         await exec(script(), ["init", dir, ...(this.cfg.share ? ["share"] : [])], { timeout: 30000 });
         await this.save({ accounts: [...this.cfg.accounts, { name, dir }] });
         this.openAgent(name, `login · ${name}`);   // log in there with /login
+      } else if (main) {
+        await this.save({ mainName: name === "default" ? null : name });
       } else {
         const accounts = this.cfg.accounts.map((a) => (a.name === f.target ? { ...a, name } : a));
         const defaultAccount = this.cfg.defaultAccount === f.target ? name : this.cfg.defaultAccount;
@@ -170,11 +177,11 @@ export default class AioAccounts extends View {
       .on_hover((h, cx) => { this.hover = h ? a.name : (this.hover === a.name ? null : this.hover); cx.notify(); })
       .child(h_flex().gap(7).items_center()
         .child(div().flex_none().size(7).rounded(4).bg(a.loggedIn ? GREEN : t.dim))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(a.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.label(a.name)))
         .when(isDefault, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(9.5).text_color(t.muted).child(T.def.toUpperCase())))
         .child(a.loggedIn
           ? this.button(t, `aa-new-${a.name}`, T.newAgent, () => this.openAgent(a.name), false)
-          : this.button(t, `aa-login-${a.name}`, T.login, () => this.openAgent(a.name, `login · ${a.name}`), true)))
+          : this.button(t, `aa-login-${a.name}`, T.login, () => this.openAgent(a.name, `login · ${this.label(a.name)}`), true)))
       .child(div().text_size(10.5).text_color(a.loggedIn ? t.muted : YELLOW).truncate().tooltip(main ? T.main : a.dir).child(who))
       .when(a.loggedIn, (el) => el.child(rl
         ? h_flex().gap(10).child(this.bar(t, T.h5, rl.five_hour)).child(this.bar(t, T.d7, rl.seven_day))
@@ -182,8 +189,9 @@ export default class AioAccounts extends View {
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_size(10.5).text_color(t.dim).child(T.agents(a.agents)))
         .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name))))
+        .when(hovered, (el) => el
+          .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); })))
         .when(hovered && !main, (el) => el
-          .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); }))
           .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? T.sure : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))))
       .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a)));
   }
@@ -206,7 +214,7 @@ export default class AioAccounts extends View {
   formCard(t) {
     const T = this.T(), f = this.form;
     return v_flex().gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.accent)
-      .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${f.target}`).toUpperCase()))
+      .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${this.label(f.target)}`).toUpperCase()))
       .child(Input.new(this.input).h(30).px(8).rounded(6).border_1().border_color(f.error ? RED : t.input).bg(t.background).text_size(12).text_color(t.foreground))
       .when(Boolean(f.error), (el) => el.child(div().text_size(10.5).text_color(RED).child(f.error)))
       .when(f.mode === "add", (el) => el.child(h_flex().id("aa-share").gap(7).items_start().cursor_pointer()

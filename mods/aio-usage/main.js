@@ -258,7 +258,7 @@ export default class ClaudeUsage extends View {
       for (const x of groups) {
         const mine = x.name === focusAcct;
         card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(mine ? t.accent : t.dim)
-            .child(`CLAUDE · ${x.name.toUpperCase()}${mine ? ` · ${T.thisAgent}` : ""}`))
+            .child(`CLAUDE · ${(x.label ?? x.name).toUpperCase()}${mine ? ` · ${T.thisAgent}` : ""}`))
           .child(who(x.email));
         card = limits(card, x);
       }
@@ -286,7 +286,8 @@ export default class ClaudeUsage extends View {
     const status = herdrAgent?.status ?? (s.status === "busy" ? "working" : "idle");
     const title = herdrAgent ? (herdrAgent.pane_name ?? herdrAgent.tab_name) : (s.name ?? s.sessionId.slice(0, 8));
     const where = (herdrAgent ? herdrAgent.space_name : (s.cwd ?? "").split("/").pop())
-      + (s.account && s.account !== "default" ? ` · ${s.account}` : "");
+      + (s.account && s.account !== "default"
+        ? ` · ${(this.data?.accounts ?? []).find((x) => x.name === s.account)?.label ?? s.account}` : "");
     const model = (s.model ?? "").replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
     const hasSub = (s.subagents ?? []).some((r) => r.output > 0);
 

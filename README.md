@@ -158,6 +158,7 @@ Agents of different accounts run at the same time, each on its own plan limits.
   (or on the Usage tab, where agents of a non-default account carry its name).
 - **+ Agent** on an account opens a new Claude tab with it; the header **+ Agent** uses the default account.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
+  The main account (`~/.claude`) can be renamed too, e.g. after its email; type `default` to get the old name back.
 - A running agent stays on its account: its history lives in that account's folder.
 - List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
 - If several accounts belong to one organization, check its policy before using them for the same work.
