@@ -45,7 +45,7 @@ const tokensOf = (rows) => (rows ?? []).reduce((n, r) => n + r.input + r.output 
 
 const TEXT = {
   en: {
-    title: "Claude usage", plan: "Plan limits", h5: "5 hours", d7: "Weekly", resets: "resets",
+    title: "Claude usage", plan: "Plan limits", thisAgent: "this agent", h5: "5 hours", d7: "Weekly", resets: "resets",
     noPlan: "Shown after the next Claude reply (needs the statusLine).",
     active: (n) => `Active sessions (${n})`, outside: "Outside Herdr", total: "Total",
     tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", noData: "no reply yet",
@@ -61,7 +61,7 @@ const TEXT = {
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
   },
   id: {
-    title: "Pemakaian Claude", plan: "Kuota paket", h5: "5 jam", d7: "Mingguan", resets: "reset",
+    title: "Pemakaian Claude", plan: "Kuota paket", thisAgent: "agent ini", h5: "5 jam", d7: "Mingguan", resets: "reset",
     noPlan: "Tampil setelah balasan Claude berikutnya (butuh statusLine).",
     active: (n) => `Sesi aktif (${n})`, outside: "Di luar Herdr", total: "Total",
     tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", noData: "belum ada balasan",
@@ -243,17 +243,30 @@ export default class ClaudeUsage extends View {
     const who = (email) => div().mt(-6).text_size(10.5).text_color(t.dim).truncate().child(email ?? "");
     let card = v_flex().gap(10).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(T.plan.toUpperCase()));
-    // several Claude accounts (aio-accounts): one group per account that has limits
-    const accts = (this.data?.accounts ?? []).filter((x) => x.rateLimits);
-    if (accts.length > 1) {
-      for (const x of accts) card = card.child(sub(`CLAUDE · ${x.name.toUpperCase()}`)).child(who(x.email))
-        .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day));
+    // Claude accounts (aio-accounts): every account that has limits or running agents; the account of the
+    // agent you're looking at comes first and is marked, so its numbers are the ones on top
+    const sessions = this.data?.sessions ?? [];
+    const focusAddr = agents().find((a) => a.focused)?.address;
+    const focusAcct = sessions.find((x) => x.terminal && x.terminal === focusAddr)?.account ?? null;
+    let groups = (this.data?.accounts ?? []).filter((x) => x.rateLimits || sessions.some((y) => y.account === x.name));
+    if (groups.length === 0 && this.data?.planAccount) groups = [this.data.planAccount];
+    groups.sort((a, b) => (b.name === focusAcct) - (a.name === focusAcct));
+    const limits = (el, x) => x.rateLimits
+      ? el.child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day))
+      : el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan));
+    if (groups.length > 1) {
+      for (const x of groups) {
+        const mine = x.name === focusAcct;
+        card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(mine ? t.accent : t.dim)
+            .child(`CLAUDE · ${x.name.toUpperCase()}${mine ? ` · ${T.thisAgent}` : ""}`))
+          .child(who(x.email));
+        card = limits(card, x);
+      }
+    } else if (groups.length === 1) {
+      card = card.when(Boolean(cl), (el) => el.child(sub("CLAUDE"))).child(who(groups[0].email));
+      card = limits(card, groups[0]);
     } else {
-      const pa = this.data?.planAccount;
-      card = card.when(Boolean(cl), (el) => el.child(sub("CLAUDE")))
-        .when(Boolean(pa?.email), (el) => el.child(who(pa.email)))
-        .when(!rl, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan)))
-        .when(Boolean(rl), (el) => el.child(line(T.h5, rl.five_hour)).child(line(T.d7, rl.seven_day)));
+      card = card.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan));
     }
     return card
       .when(Boolean(cl), (el) => el.child(sub("CODEX"))

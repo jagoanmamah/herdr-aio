@@ -121,7 +121,8 @@ so rename them there.
 ## aio-usage — Usage tab
 
 - **Plan limits**: 5-hour and weekly use with reset time, per Claude account and for Codex, with the email of the
-  login they belong to. After `/login` with another account the old numbers are dropped; the new account's
+  login they belong to. With several accounts in use, the account of the agent you're looking at comes first,
+  marked "this agent"; an account whose agents haven't had a reply yet says so. After `/login` with another account the old numbers are dropped; the new account's
   appear after its first reply.
   Green below 60%, yellow from 60%, red from 85%.
 - **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),

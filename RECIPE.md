@@ -121,6 +121,9 @@ Header "Agent usage" with ↻. Then:
 - statusLine snapshots carry `account_email` (`oauthAccount.emailAddress` of the account's `.claude.json` at capture).
   Plan limits use only snapshots of the email logged in now (unstamped ones only while none is stamped), so a
   `/login` with another account never shows the old account's numbers. The card shows that email.
+- Plan card groups = accounts with limits or running agents; the account of the focused agent (`agents()`
+  `.focused` → session `terminal`) is listed first in the accent color with "this agent". A group without limits
+  shows "Shown after the next Claude reply".
 
 ### Watch out
 - macOS bash is 3.2: no associative arrays (terminal map is a `"pid:terminal"` string).
