@@ -9,6 +9,7 @@ AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding a
 | `aio-usage` | right panel, **Usage** tab | Plan limits, context fill, tokens and cost per agent, MCP servers, plugins. |
 | `aio-repos` | right panel, **Repo** tab | Git status of every repository under the watched folders, with a safe "pull all". |
 | `aio-accounts` | right panel, **Accounts** tab | Several Claude accounts side by side: login, limits, new agent per account. |
+| `aio-clipboard` | right panel, **Clip** tab | History of what you copied: copy again with one click, paste into the last terminal, pin. |
 | `aio-tabs` | right panel header | The tab strip of the right panel. |
 
 ![preview](preview.png)
@@ -29,7 +30,7 @@ By hand:
 
 ```sh
 git clone https://github.com/jagoanmamah/herdr-aio && cd herdr-aio
-for m in aio-update aio-usage aio-repos aio-accounts aio-tabs; do
+for m in aio-update aio-usage aio-repos aio-accounts aio-clipboard aio-tabs; do
   cp -R "mods/$m" ~/.config/herdr-app/mods/
   herdr-app check ~/.config/herdr-app/mods/$m
 done
@@ -61,14 +62,16 @@ Right panel: as the last child of the root row (after the work area):
     "content": { "mod": "aio-tabs", "props": { "stack": "aio-right", "tabs": [
       { "id": "aio-usage", "label": "Usage" },
       { "id": "aio-repos", "label": "Repo" },
-      { "id": "aio-accounts", "label": "Accounts" }
+      { "id": "aio-accounts", "label": "Accounts" },
+      { "id": "aio-clipboard", "label": "Clip" }
     ] } },
     "height": 36, "position": "top"
   },
   "children": [
     { "id": "aio-usage", "type": "block", "content": { "mod": "aio-usage" } },
     { "id": "aio-repos", "type": "block", "content": { "mod": "aio-repos" } },
-    { "id": "aio-accounts", "type": "block", "content": { "mod": "aio-accounts" } }
+    { "id": "aio-accounts", "type": "block", "content": { "mod": "aio-accounts" } },
+    { "id": "aio-clipboard", "type": "block", "content": { "mod": "aio-clipboard" } }
   ]
 }
 ```
@@ -93,6 +96,7 @@ Type *AIO* in the palette:
 | AIO: show agent usage | shows the Usage tab |
 | AIO: show repositories | shows the Repo tab |
 | AIO: Claude accounts | shows the Accounts tab |
+| AIO: clipboard history | shows the Clip tab |
 | AIO: show / hide right panel | toggles the right panel |
 
 ### Language
@@ -163,11 +167,23 @@ Agents of different accounts run at the same time, each on its own plan limits.
 - List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
 - If several accounts belong to one organization, check its policy before using them for the same work.
 
+## aio-clipboard — Clip tab
+
+- Every text you copy (in Herdr or any other app) is listed, newest first. Copying it again moves it to the top.
+- **Click** an entry to copy it again. **Paste** (on hover) puts it straight into the terminal you were last in.
+  **Pin** keeps it at the top and through *Clear*; `×` removes one entry. Search filters the list.
+- Keeps the pinned entries plus the last 100; text only, up to 20,000 characters per entry.
+- **Pause** stops saving new copies (for passwords and other secrets); *Clear* removes all but the pinned ones.
+- Herdr stops panel tabs that aren't shown, so the `aio-update` sidebar card watches the clipboard too:
+  keep it in the sidebar, or copies made while another tab is shown are missed.
+- The history is kept in Herdr's shared mod state (`aio.clip`), which Herdr saves on disk. Pause it before you
+  copy secrets, or remove them afterwards.
+
 ## Updating AIO
 
 ```sh
 cd herdr-aio && git pull
-for m in aio-update aio-usage aio-repos aio-accounts aio-tabs; do cp -R "mods/$m/." ~/.config/herdr-app/mods/$m/; done
+for m in aio-update aio-usage aio-repos aio-accounts aio-clipboard aio-tabs; do cp -R "mods/$m/." ~/.config/herdr-app/mods/$m/; done
 chmod +x ~/.config/herdr-app/mods/aio-*/*.sh
 ```
 
@@ -186,6 +202,7 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 ## What AIO touches
 
 - Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
+- Reads the clipboard every second (text only) for the Clip tab; it never leaves your Mac.
 - Network: registry.npmjs.org (latest versions) and your git remotes (`git fetch` / `pull`).
 - Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
   and Codex session files (`~/.codex/sessions`). These are not public formats and may change.

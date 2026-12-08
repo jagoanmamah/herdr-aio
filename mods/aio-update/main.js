@@ -7,7 +7,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, hc, props, closeOverlay, openOverlay, notify, theme, appHome, readTextFile, shared, setShared, checking } from "herdr";
+import { exec, hc, props, closeOverlay, openOverlay, notify, theme, appHome, readTextFile, shared, setShared, checking, focused } from "herdr";
 
 const NAME = "aio-update";
 const script = () => `${appHome()}/mods/${NAME}/updater.sh`;
@@ -111,6 +111,27 @@ async function loadStatus() {
   return s;
 }
 
+// ---- clipboard history for aio-clipboard (kept in shared "aio.clip", which Herdr persists). Herdr stops panel
+// tabs that aren't shown, so this always-visible card watches the clipboard; aio-clipboard does it too.
+const CLIP_MAX = 100, CLIP_LEN = 20000;
+function clipAdd(items, text) {
+  const old = items.find((x) => x.text === text);
+  let next = [{ text, at: Date.now(), pinned: old?.pinned ?? false }, ...items.filter((x) => x.text !== text)];
+  const extra = next.filter((x) => !x.pinned).slice(CLIP_MAX);
+  if (extra.length) { const drop = new Set(extra); next = next.filter((x) => !drop.has(x)); }
+  return next;
+}
+function clipWatch(cx) {
+  const f = focused();
+  if (f?.terminal && f.terminal !== shared("aio.clip.term")) setShared("aio.clip.term", f.terminal);
+  const text = cx.read_from_clipboard();
+  if (!text || text === shared("aio.clip.last")) return;
+  setShared("aio.clip.last", text);
+  const st = shared("aio.clip") ?? { items: [], paused: false };
+  if (st.paused || !text.trim() || text.length > CLIP_LEN) return;
+  setShared("aio.clip", { ...st, items: clipAdd(st.items ?? [], text) });
+}
+
 export default class ClaudeUpdate extends View {
   init(_props, cx) {
     this.status = null;
@@ -125,6 +146,7 @@ export default class ClaudeUpdate extends View {
       cx.timer.every(10 * 60 * 1000, (cx) => this.refresh(cx));
       // the dialog is another copy of this mod: when it learns something new, the card re-checks right away
       this.seen = shared("aio.statusAt") ?? null;
+      cx.timer.every(1000, (cx) => clipWatch(cx));
       cx.timer.every(3000, (cx) => {
         const at = shared("aio.statusAt") ?? null;
         if (at !== this.seen) { this.seen = at; this.refresh(cx); }

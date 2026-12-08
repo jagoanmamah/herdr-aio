@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "AIO: clipboard history", "command": "layout.select", "args": { "stack": "aio-right", "child": "aio-clipboard" }, "words": "aio clipboard history copy paste salin tempel" }
+  ]
+}
