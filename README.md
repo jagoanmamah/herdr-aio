@@ -150,7 +150,9 @@ Agents of different accounts run at the same time, each on its own plan limits.
   With "reuse settings" on, the new account gets `settings.json` (statusLine, enabled plugins), user MCP servers,
   and links to `CLAUDE.md`, skills, agents, commands and plugins of the main account. Login and history are
   never copied. claude.ai connectors (Drive, Gmail, ...) belong to each account and are connected again there.
-- Each account shows its email and organization, plan limits and how many agents use it.
+- Each account shows its email and organization, plan limits and which agents use it, named as in Herdr's
+  sidebar (`space / tab`); click one to go to it. Herdr's own agent list can't show the account, so look here
+  (or on the Usage tab, where agents of a non-default account carry its name).
 - **+ Agent** on an account opens a new Claude tab with it; the header **+ Agent** uses the default account.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
 - A running agent stays on its account: its history lives in that account's folder.

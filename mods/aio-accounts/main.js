@@ -14,7 +14,7 @@ const GREEN = "#22c55e", YELLOW = "#facc15", RED = "#ef4444";
 const TEXT = {
   en: {
     title: "Claude accounts", add: "+ Account", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
-    agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, def: "default", makeDefault: "Make default", rename: "Rename",
+    agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, outside: "outside Herdr", def: "default", makeDefault: "Make default", rename: "Rename",
     remove: "Remove", sure: "Sure?", save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
     share: "Reuse settings, MCP, plugins, skills and CLAUDE.md of the main account",
     badName: "Use letters, numbers, - or _ (max 24).", taken: "That name is already used.",
@@ -24,7 +24,7 @@ const TEXT = {
   },
   id: {
     title: "Akun Claude", add: "+ Akun", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
-    agents: (n) => `${n} agent`, def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
+    agents: (n) => `${n} agent`, outside: "di luar Herdr", def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
     remove: "Hapus", sure: "Yakin?", save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
     share: "Pakai setelan, MCP, plugin, skill dan CLAUDE.md dari akun utama",
     badName: "Pakai huruf, angka, - atau _ (maks 24).", taken: "Nama itu sudah dipakai.",
@@ -184,7 +184,23 @@ export default class AioAccounts extends View {
         .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name))))
         .when(hovered && !main, (el) => el
           .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); }))
-          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? T.sure : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))));
+          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? T.sure : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))))
+      .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a)));
+  }
+
+  // which agents run on this account: "space / tab", click to go there
+  agentRows(t, a) {
+    const T = this.T();
+    let list = v_flex().gap(1);
+    for (const g of a.agentList) {
+      const label = g.where || (g.terminal ? g.terminal : `${T.outside} · ${(g.cwd || "").split("/").pop()}`);
+      let row = h_flex().id(`aa-ag-${a.name}-${g.pid}`).gap(6).items_center().px(4).py(2).rounded(4)
+        .child(div().flex_none().size(5).rounded(3).bg(g.terminal ? t.accent : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(g.terminal ? t.muted : t.dim).child(label));
+      if (g.terminal) row = row.hover((s) => s.bg(t.hover)).on_click(() => run("pane.focus", { terminal: g.terminal }));
+      list = list.child(row);
+    }
+    return list;
   }
 
   formCard(t) {

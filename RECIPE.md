@@ -164,7 +164,8 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 Header "Claude accounts", `+ Account`, a primary `+ Agent` (default account) and ↻. An inline form for a name
 (letters, numbers, `-`, `_`, max 24) with a "reuse settings" checkbox, Save / Cancel. One card per account:
 dot (green logged in), name, `DEFAULT` tag (accent border), `+ Agent` or a primary `Log in`; email · org
-(or "not logged in" in yellow); 5h and 7d mini bars; "n agents". Hover: Make default, Rename, Remove (asks
+(or "not logged in" in yellow); 5h and 7d mini bars; "n agents" and under it one row per agent of that account (`space / tab` as in
+Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr terminal runs it). Hover: Make default, Rename, Remove (asks
 "Sure?" first).
 
 ### How it behaves
@@ -172,7 +173,8 @@ dot (green logged in), name, `DEFAULT` tag (accent border), `+ Agent` or a prima
   `~/.claude-accounts/<name>` with their own `.claude.json`. List in `data/aio-accounts.json`:
   `{accounts: [{name, dir}], defaultAccount, share}`.
 - `accounts.sh status` every 30 s: login from `.claude.json` → `oauthAccount` (email, org), live interactive
-  sessions in `<dir>/sessions`, plan limits from the freshest `<dir>/statusline-cache` snapshot.
+  sessions in `<dir>/sessions`, plan limits from the freshest `<dir>/statusline-cache` snapshot. Each session pid is matched to the Herdr
+  terminal whose `hc get <t>` `foreground.pid` equals it; `labels.where` gives `space / tab` (`agentList`).
 - Add: `accounts.sh init <dir> [share]` then `tab.new {argv: ["env", "CLAUDE_CONFIG_DIR=<dir>", "claude"]}` so the
   person types `/login`. Share: copy `settings.json`, write `.claude.json` with only `mcpServers`, symlink
   `CLAUDE.md`, `RTK.md`, `skills`, `agents`, `commands`, `plugins`, `output-styles`. Never copy login or history.

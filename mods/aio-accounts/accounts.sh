@@ -13,6 +13,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 command -v jq >/dev/null || { echo '{"error":"jq is not installed"}'; exit 0; }
 APP="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 FILE="$APP/data/aio-accounts.json"
+HC="$(command -v herdr-core || command -v hc || echo "$HOME/.local/bin/herdr-core")"
+TMAP=""   # file: "pid<TAB>terminal<TAB>space / tab" for every terminal Herdr runs
 
 cmd_dirs() {
   printf 'default\t%s\n' "$HOME/.claude"
@@ -20,12 +22,16 @@ cmd_dirs() {
 }
 
 account_json() {   # name dir
-  local name=$1 dir=$2 cfg live=0 f pid rl
+  local name=$1 dir=$2 cfg live=0 f pid rl list="" row
   if [ "$dir" = "$HOME/.claude" ]; then cfg="$HOME/.claude.json"; else cfg="$dir/.claude.json"; fi
   for f in "$dir"/sessions/*.json; do
     [ -f "$f" ] || continue
     pid=$(jq -r '.pid // empty' "$f" 2>/dev/null); [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
-    [ "$(jq -r '.kind // ""' "$f")" = "interactive" ] && live=$((live + 1))
+    [ "$(jq -r '.kind // ""' "$f")" = "interactive" ] || continue
+    live=$((live + 1))
+    row=$([ -n "$TMAP" ] && awk -F'\t' -v p="$pid" '$1 == p {print $2 "\t" $3; exit}' "$TMAP")
+    list+=$(jq -cn --arg pid "$pid" --arg r "$row" --arg cwd "$(jq -r '.cwd // ""' "$f")" \
+      '($r | split("\t")) as $x | {pid:($pid|tonumber), terminal:($x[0] // null), where:($x[1] // null), cwd:$cwd}')$'\n'
   done
   rl=null
   if ls "$dir"/statusline-cache/*.json >/dev/null 2>&1; then
@@ -35,11 +41,23 @@ account_json() {   # name dir
   local acct=null
   [ -f "$cfg" ] && acct=$(jq -c '.oauthAccount // null | if . then {email: .emailAddress, org: .organizationName, billing: .billingType} else null end' "$cfg" 2>/dev/null || echo null)
   jq -cn --arg n "$name" --arg d "$dir" --argjson a "${acct:-null}" --argjson live "$live" --argjson rl "${rl:-null}" \
+    --argjson list "$(printf '%s' "$list" | jq -s -c .)" \
     --argjson exists "$([ -d "$dir" ] && echo true || echo false)" \
-    '{name:$n, dir:$d, exists:$exists, loggedIn:($a != null), email:$a.email, org:$a.org, billing:$a.billing, agents:$live, rateLimits:$rl}'
+    '{name:$n, dir:$d, exists:$exists, loggedIn:($a != null), email:$a.email, org:$a.org, billing:$a.billing, agents:$live, agentList:$list, rateLimits:$rl}'
+}
+
+terminal_map() {   # which Herdr terminal runs which pid
+  [ -x "$HC" ] || return
+  TMAP=$(mktemp); trap 'rm -f "$TMAP"' EXIT
+  local t
+  for t in $("$HC" ls --json 2>/dev/null | jq -r '.terminals[]?.address'); do
+    "$HC" get "$t" --json 2>/dev/null \
+      | jq -r 'select(.foreground.pid) | "\(.foreground.pid)\t\(.address)\t\(.labels.where // "")"'
+  done > "$TMAP"
 }
 
 cmd_status() {
+  terminal_map
   cmd_dirs | while IFS=$'\t' read -r n d; do account_json "$n" "$d"; done \
     | jq -s -c --argjson now "$(date +%s)" '{checked_at:$now, accounts:.}'
 }
