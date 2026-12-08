@@ -131,10 +131,16 @@ cmd_status() {
     codex=$(jq -cn --arg i "$(cx_installed)" --arg l "$(cx_latest || true)" --argjson h "$(cx_rows)" '{installed:$i, latest:$l, herdr:$h}')
   fi
   jq -n --arg i "$inst" --arg l "$lat" --arg lang "$lang" --argjson s "$rows" --argjson o "$outside" --argjson cx "$codex" \
-    '{installed:$i, latest:$l, systemLang:$lang, herdr:$s, outside:$o, codex:$cx}'
+    --argjson run "$([ -n "$(running_pid)" ] && echo true || echo false)" \
+    '{installed:$i, latest:$l, systemLang:$lang, herdr:$s, outside:$o, codex:$cx, running:$run}'
 }
 
 log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
+# log "waiting" once per agent and state, not every 10 s
+WAITED=" "
+waiting() { case "$WAITED" in *" $1=$2 "*) return ;; esac; WAITED="$WAITED$1=$2 "; log "[$1] waiting: agent is $2 (restarted once idle)"; }
+LOCK="$(dirname "$LOG")/aio-update.lock"
+running_pid() { local p; p=$(cat "$LOCK" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
 
 # The command line to resume with: same claude flags as before, minus any old resume/continue.
 resume_cmd() {   # info-json sid
@@ -154,19 +160,22 @@ restart_one() {   # terminal pid
   [ -n "$f" ] || { log "[$t] skip: no session data for pid $pid"; return 0; }
   local adir; adir=$(acct_of "$f" | cut -f2)
   sid=$(jq -r .sessionId "$f"); cwd=$(jq -r .cwd "$f")
-  # wait until the agent is idle (no limit: a working agent is never interrupted)
-  while kill -0 "$pid" 2>/dev/null; do
-    st=$(jq -r .status "$f" 2>/dev/null)
-    [ "$st" = "idle" ] && break
-    sleep 10
-  done
   kill -0 "$pid" 2>/dev/null || { log "[$t] already exited, skip"; return 0; }
+  # only an idle agent is restarted; any other state (busy, shell, waiting) is retried next round,
+  # so one working agent never holds up the others
+  st=$(jq -r .status "$f" 2>/dev/null)
+  if [ "$st" != "idle" ]; then waiting "$t" "$st"; return 1; fi
 
   info=$("$HC" get "$t" --json)
   argv0=$(jq -r '.argv[0]' <<<"$info")
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info")
   tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   cmd=$(resume_cmd "$info" "$sid")
+  # a session that never got a message has no transcript, and --resume would fail: start it fresh instead
+  if ! ls "${adir:-$HOME/.claude}"/projects/*/"$sid".jsonl >/dev/null 2>&1; then
+    cmd="${cmd% \'--resume\' \'$sid\'}"
+    log "[$t] session $sid has no messages yet: reopening without --resume"
+  fi
   # another account: resume with the same CLAUDE_CONFIG_DIR, where its transcript lives
   [ -n "$adir" ] && [ "$adir" != "$HOME/.claude" ] && cmd="CLAUDE_CONFIG_DIR='$adir' $cmd"
   hs=$(jq -r '.status.state // empty' <<<"$info")
@@ -196,12 +205,8 @@ restart_one() {   # terminal pid
 
 cx_restart_one() {   # terminal pid
   local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
-  # wait until Herdr sees the agent idle (a working agent is never interrupted)
-  while kill -0 "$pid" 2>/dev/null; do
-    cx_idle "$t" "$pid" && break
-    sleep 10
-  done
   kill -0 "$pid" 2>/dev/null || { log "[$t] codex already exited, skip"; return 0; }
+  cx_idle "$t" "$pid" || { waiting "$t" "codex working"; return 1; }
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   sid=$(cx_session "$pid"); cwd=$(cx_cwd "$pid")
@@ -226,7 +231,11 @@ cx_restart_one() {   # terminal pid
 }
 
 cmd_run() {
-  mkdir -p "$(dirname "$LOG")"; : > "$LOG"
+  mkdir -p "$(dirname "$LOG")"
+  # one run at a time: a second click joins the running one instead of starting another
+  if [ -n "$(running_pid)" ]; then echo "$(date '+%H:%M:%S') already running (pid $(running_pid))" >> "$LOG"; return 0; fi
+  echo $$ > "$LOCK"; trap 'rm -f "$LOCK"' EXIT
+  : > "$LOG"
   log "=== start (channel $CHANNEL) ==="
   local inst lat
   inst=$(installed); lat=$(latest || true)
@@ -260,6 +269,7 @@ cmd_run() {
     [ $pending -eq 0 ] && break
     sleep 10
   done
+  [ $pending -ne 0 ] && log "stopped waiting after 1 hour; agents still busy were left as they are"
   log "=== done ==="
 }
 

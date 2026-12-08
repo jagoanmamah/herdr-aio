@@ -118,6 +118,8 @@ export default class ClaudeUpdate extends View {
       try {
         this.status = await loadStatus();
         this.error = null;
+        // a run already going (started earlier, dialog reopened): follow it instead of offering the button again
+        if (this.isDialog() && this.status.running && !this.done) this.running = true;
         if (!this.isDialog()) this.maybeNotify();
       } catch (e) {
         this.error = String(e?.message ?? e);
