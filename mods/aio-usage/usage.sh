@@ -55,14 +55,22 @@ for f in "$SESS"/*.json; do
             byModel: $m.byModel, subagents: $s.byModel, statusline: $sl}]' "$f")
 done
 # plan limits of this account: its freshest statusline snapshot that carries rate_limits
+# made by the account that is logged in now (snapshots carry account_email; older ones without it count only
+# while no stamped snapshot exists)
+if [ "$CDIR" = "$HOME/.claude" ]; then CFG="$HOME/.claude.json"; else CFG="$CDIR/.claude.json"; fi
+EMAIL=$(jq -r '.oauthAccount.emailAddress // empty' "$CFG" 2>/dev/null)
 arl=null
 if ls "$CACHE"/*.json >/dev/null 2>&1; then
-  arl=$(jq -s -c 'map(select(.rate_limits != null)) | sort_by(.captured_at) | last
+  arl=$(jq -s -c --arg e "$EMAIL" 'map(select(.rate_limits != null))
+                 | (if any(.account_email != null) then map(select(.account_email == $e)) else . end)
+                 | sort_by(.captured_at) | last
                  | if . then .rate_limits + {captured_at} else null end' "$CACHE"/*.json 2>/dev/null || echo null)
 fi
-accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --argjson rl "${arl:-null}" '$a + [{name:$n, rateLimits:$rl}]' <<<null)
+accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson rl "${arl:-null}" \
+  '$a + [{name:$n, email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
 done < <(account_dirs)
 rl=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0].rateLimits else (map(select(.name=="default"))[0].rateLimits // .[0].rateLimits // null) end' <<<"$accts")
+acct1=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0] else (map(select(.name=="default"))[0] // null) end' <<<"$accts")
 # ---------- Codex CLI (optional): every running codex process and the rollout file it writes ----------
 cx="[]"; cxrl=null
 if command -v codex >/dev/null; then
@@ -84,5 +92,5 @@ if command -v codex >/dev/null; then
   cxrl=$(jq -c '[.[] | select(.rateLimits != null) | .rateLimits] | last // null' <<<"$cx")
 fi
 jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxrl "$cxrl" --argjson now "$(date +%s)" \
-  --argjson accts "$accts" '{now: $now, rateLimits: $rl, accounts: $accts, sessions: $s, codex: $cx, codexLimits: $cxrl}'
+  --argjson accts "$accts" --argjson a1 "${acct1:-null}" '{now: $now, rateLimits: $rl, planAccount: $a1, accounts: $accts, sessions: $s, codex: $cx, codexLimits: $cxrl}'
 

@@ -118,6 +118,10 @@ Header "Agent usage" with ↻. Then:
 - statusLine in `~/.claude/settings.json`: `bash ~/.config/herdr-app/mods/aio-usage/statusline.sh`, refresh 60 s.
   `statusline.sh` writes to `${CLAUDE_CONFIG_DIR:-~/.claude}/statusline-cache/` so each account keeps its own.
 
+- statusLine snapshots carry `account_email` (`oauthAccount.emailAddress` of the account's `.claude.json` at capture).
+  Plan limits use only snapshots of the email logged in now (unstamped ones only while none is stamped), so a
+  `/login` with another account never shows the old account's numbers. The card shows that email.
+
 ### Watch out
 - macOS bash is 3.2: no associative arrays (terminal map is a `"pid:terminal"` string).
 - `used_percentage` of the context is relative to the auto-compact threshold, not the full window.

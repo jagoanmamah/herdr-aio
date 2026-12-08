@@ -14,7 +14,11 @@ sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
 if [ -n "$sid" ]; then
   mkdir -p "$dir"
   tmp="$dir/.$sid.$$"
-  jq -c --argjson now "$(date +%s)" '. + {captured_at: $now}' <<<"$input" > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/$sid.json"
+  # which login wrote it: after /login with another account the old numbers must not be shown
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then cfg="$CLAUDE_CONFIG_DIR/.claude.json"; else cfg="$HOME/.claude.json"; fi
+  email=$(jq -r '.oauthAccount.emailAddress // empty' "$cfg" 2>/dev/null)
+  jq -c --argjson now "$(date +%s)" --arg e "$email" '. + {captured_at: $now, account_email: ($e | select(. != "") // null)}' \
+    <<<"$input" > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/$sid.json"
   rm -f "$tmp"
 fi
 

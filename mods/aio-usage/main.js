@@ -239,15 +239,19 @@ export default class ClaudeUsage extends View {
     const cxw = (w) => w && typeof w.used_percent === "number"
       ? { used_percentage: w.used_percent, resets_at: typeof w.resets_at === "number" ? w.resets_at : null } : null;
     const sub = (label) => div().pt(2).text_size(10.5).font_semibold().text_color(t.dim).child(label);
+    // the login these numbers belong to
+    const who = (email) => div().mt(-6).text_size(10.5).text_color(t.dim).truncate().child(email ?? "");
     let card = v_flex().gap(10).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(T.plan.toUpperCase()));
     // several Claude accounts (aio-accounts): one group per account that has limits
     const accts = (this.data?.accounts ?? []).filter((x) => x.rateLimits);
     if (accts.length > 1) {
-      for (const x of accts) card = card.child(sub(`CLAUDE · ${x.name.toUpperCase()}`))
+      for (const x of accts) card = card.child(sub(`CLAUDE · ${x.name.toUpperCase()}`)).child(who(x.email))
         .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day));
     } else {
+      const pa = this.data?.planAccount;
       card = card.when(Boolean(cl), (el) => el.child(sub("CLAUDE")))
+        .when(Boolean(pa?.email), (el) => el.child(who(pa.email)))
         .when(!rl, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan)))
         .when(Boolean(rl), (el) => el.child(line(T.h5, rl.five_hour)).child(line(T.d7, rl.seven_day)));
     }
