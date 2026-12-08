@@ -121,7 +121,15 @@ export default class ClaudeUpdate extends View {
     if (checking()) return;
     this.refresh(cx);
     if (this.isDialog()) cx.timer.every(3000, (cx) => this.tick(cx));
-    else cx.timer.every(10 * 60 * 1000, (cx) => this.refresh(cx));
+    else {
+      cx.timer.every(10 * 60 * 1000, (cx) => this.refresh(cx));
+      // the dialog is another copy of this mod: when it learns something new, the card re-checks right away
+      this.seen = shared("aio.statusAt") ?? null;
+      cx.timer.every(3000, (cx) => {
+        const at = shared("aio.statusAt") ?? null;
+        if (at !== this.seen) { this.seen = at; this.refresh(cx); }
+      });
+    }
   }
 
   isDialog() { return Boolean(props()?.overlay); }
@@ -137,6 +145,7 @@ export default class ClaudeUpdate extends View {
       try {
         this.status = await loadStatus();
         this.error = null;
+        if (this.isDialog()) setShared("aio.statusAt", Date.now());
         // a run already going (started earlier, dialog reopened): follow it instead of offering the button again
         if (this.isDialog() && this.status.running && !this.done) this.running = true;
         if (!this.isDialog()) this.maybeNotify();
@@ -170,6 +179,7 @@ export default class ClaudeUpdate extends View {
         this.done = true;
         this.status = await loadStatus().catch(() => this.status);
         setShared("aio.notified", null);
+        setShared("aio.statusAt", Date.now());
       }
       cx.notify();
     });

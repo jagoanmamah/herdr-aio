@@ -156,6 +156,10 @@ resume_cmd() {   # info-json sid
 
 restart_one() {   # terminal pid
   local t=$1 pid=$2 f sid cwd st argv0 space tab info hs cmd
+  # one restart per terminal at a time ("Restart now" and the waiting run must not both type the resume)
+  local tl="$LOCK.$t"
+  mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
+  trap 'rmdir "'"$tl"'" 2>/dev/null' RETURN
   f=$(find_sess "$pid")
   [ -n "$f" ] || { log "[$t] skip: no session data for pid $pid"; return 0; }
   local adir; adir=$(acct_of "$f" | cut -f2)
@@ -205,6 +209,9 @@ restart_one() {   # terminal pid
 
 cx_restart_one() {   # terminal pid
   local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
+  local tl="$LOCK.$t"
+  mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
+  trap 'rmdir "'"$tl"'" 2>/dev/null' RETURN
   kill -0 "$pid" 2>/dev/null || { log "[$t] codex already exited, skip"; return 0; }
   cx_idle "$t" "$pid" || [ -n "${FORCE:-}" ] || { waiting "$t" "codex working"; return 1; }
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
