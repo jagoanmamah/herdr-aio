@@ -4,7 +4,7 @@ Tools for running many Claude Code and Codex agents in Herdr. A small card at th
 agent versions and offers one-click update & resume of every agent. A right panel with three tabs shows
 **Usage** (plan limits, context, tokens and cost per agent, MCP servers, plugins), **Repo** (git status of every
 repository with a safe pull all) and **Accounts** (several Claude accounts side by side, each with its login and
-limits, and a new agent per account) and **Clip** (clipboard history: copy again, paste into the last terminal, pin).
+limits, and a new agent per account) and **Clip** (texts you save: copy, paste into the last terminal, pin, edit).
 
 ![AIO](preview.png)
 
@@ -13,8 +13,8 @@ install, follow the README. Herdr's own mod rules are in `~/.config/herdr-app/AG
 
 Before adding: these mods reach the network (registry.npmjs.org, your git remotes), run programs (`claude`,
 `codex`, `git`, `herdr-core`, `lsof`, `ps`) and read files outside their folder (Claude Code and Codex
-session files, `~/.claude.json`, the repositories you watch) and read the clipboard every second (text only, kept
-in Herdr's persisted shared state).
+session files, `~/.claude.json`, the repositories you watch) and use the clipboard (aio-clipboard reads it on *+ From
+clipboard* only; its list lives in Herdr's persisted shared state).
 
 ## Layout (shared by all mods)
 
@@ -48,7 +48,6 @@ in Herdr's persisted shared state).
   disabled `Nothing to do`). While running: a status line and the last 16 log lines (Menlo 11 px).
 
 ### How it behaves
-- The card also runs the aio-clipboard watcher every second (see aio-clipboard).
 - `updater.sh status` on start and every 10 min: `claude --version` vs npm dist-tag `latest` of
   `@anthropic-ai/claude-code` (`CLAUDE_UPDATE_CHANNEL=stable` to follow `stable`); `codex --version` vs
   `@openai/codex` `latest`; Claude sessions from `<account dir>/sessions/<pid>.json` for every account
@@ -208,28 +207,26 @@ Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr ter
 ## aio-clipboard — Clip tab
 
 ### What you see
-Header "Clipboard" with text links `Pause`/`Resume` and `Clear` (second click: `Sure?`), a search input, a yellow
-"Paused" line when paused, then `PINNED` and `RECENT` groups (labels only when something is pinned). Each entry:
-a card (surface, 1 px border, `accent` border when pinned, `hover` background on hover) with a one-line preview
-(newlines shown as ` ⏎ `, 300 chars) and a meta line `just now · 18 chars` / `2 lines`, which turns green
-`Copied` / `Pasted` for 1.2 s. On hover: `Paste` (tooltip: the target terminal), `Pin`/`Unpin`, `×`. Tooltip
-on the card: the full text (600 chars). Empty: "Copy some text and it shows up here."
+Header "Clipboard" with a `Clear` link (only when there are unpinned entries; second click `Sure?`). A box
+(surface card, `accent` border while editing): a textarea (auto-grow 2–8 rows, placeholder "Type or paste a text
+to keep…"), a red error line when needed, `+ From clipboard` (or `Cancel` while editing) on the left and a
+primary `Save` / `Update` on the right. Then a search input (when the list isn't empty), "Nothing saved yet…",
+and `PINNED` / `SAVED` groups. Each entry: a card (`accent` border when pinned) with a one-line preview
+(newlines as ` ⏎ `, 300 chars) and a meta line `18 chars` / `2 lines`, which turns green `Copied` / `Pasted` for
+1.2 s. On hover: `Paste` (tooltip: target terminal), `Pin`/`Unpin`, `Edit`, `×`. Card tooltip: the full text.
 
 ### How it behaves
-- State in shared `aio.clip` = `{items: [{text, at, pinned}], paused}` (Herdr persists shared values), plus
-  `aio.clip.last` (last clipboard text seen) and `aio.clip.term` (terminal focused last).
-- Watcher every 1 s: `cx.read_from_clipboard()`; when it differs from `aio.clip.last`, record it and, unless
-  paused, put it first (an existing entry moves up and keeps its pin). Skip blank text and text over 20,000
-  chars. Keep the pinned entries plus the newest 100. Also stores `focused().terminal` in `aio.clip.term`.
-- The watcher runs in this mod **and** in the aio-update sidebar card: Herdr stops stack children that aren't
-  shown, so without the card copies made while another tab is shown are lost. `aio.clip.last` keeps them from
-  adding the same text twice.
-- Click ⇒ `cx.write_to_clipboard(text)`, set `aio.clip.last`, move to top. Paste ⇒ the same, then
-  `pane.focus {terminal: aio.clip.term}` and `terminal.paste`. Links call `cx.stop_propagation()`.
+- **Nothing is added on its own**: no clipboard watching. Entries come from Save (the box, also the textarea's
+  submit) or `+ From clipboard` (`cx.read_from_clipboard()` once).
+- State: shared `aio.clip` = `{v: 2, items: [{text, at, pinned}]}`, newest first; a state without `v: 2` (the
+  first version, which logged every copy) is reset to empty.
+- Refuse blank text, text over 20,000 chars ("Too long") and a text already listed ("Already in the list").
+- Click ⇒ `cx.write_to_clipboard(text)`. Paste ⇒ the same, then `pane.focus {terminal: <terminal focused last>}`
+  (polled from `focused()` every second) and `terminal.paste`. Links call `cx.stop_propagation()`.
+- Edit puts the text in the box; Update replaces that entry. Clear removes all but pinned entries.
 
 ### Done when
-- Copy text in another app while the Usage tab is shown; open Clip: it is first. Paste puts it into the last
-  terminal; pinned entries survive Clear.
+- Copying text elsewhere adds nothing; Save adds the box text at the top; Paste puts it into the last terminal.
 
 ---
 

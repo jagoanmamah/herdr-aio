@@ -9,7 +9,7 @@ AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding a
 | `aio-usage` | right panel, **Usage** tab | Plan limits, context fill, tokens and cost per agent, MCP servers, plugins. |
 | `aio-repos` | right panel, **Repo** tab | Git status of every repository under the watched folders, with a safe "pull all". |
 | `aio-accounts` | right panel, **Accounts** tab | Several Claude accounts side by side: login, limits, new agent per account. |
-| `aio-clipboard` | right panel, **Clip** tab | History of what you copied: copy again with one click, paste into the last terminal, pin. |
+| `aio-clipboard` | right panel, **Clip** tab | Texts you save yourself: copy with one click, paste into the last terminal, pin, edit. |
 | `aio-tabs` | right panel header | The tab strip of the right panel. |
 
 ![preview](preview.png)
@@ -169,15 +169,12 @@ Agents of different accounts run at the same time, each on its own plan limits.
 
 ## aio-clipboard — Clip tab
 
-- Every text you copy (in Herdr or any other app) is listed, newest first. Copying it again moves it to the top.
-- **Click** an entry to copy it again. **Paste** (on hover) puts it straight into the terminal you were last in.
-  **Pin** keeps it at the top and through *Clear*; `×` removes one entry. Search filters the list.
-- Keeps the pinned entries plus the last 100; text only, up to 20,000 characters per entry.
-- **Pause** stops saving new copies (for passwords and other secrets); *Clear* removes all but the pinned ones.
-- Herdr stops panel tabs that aren't shown, so the `aio-update` sidebar card watches the clipboard too:
-  keep it in the sidebar, or copies made while another tab is shown are missed.
-- The history is kept in Herdr's shared mod state (`aio.clip`), which Herdr saves on disk. Pause it before you
-  copy secrets, or remove them afterwards.
+- A list of texts **you** save: nothing is added when you copy. Type or paste a text in the box and press
+  **Save**, or **+ From clipboard** to save what you just copied.
+- **Click** an entry to copy it. **Paste** (on hover) puts it straight into the terminal you were last in.
+  **Pin** keeps it at the top and through *Clear*; **Edit** loads it into the box; `×` removes it. Search
+  filters the list. Text only, up to 20,000 characters per entry; the same text is not saved twice.
+- The list is kept in Herdr's shared mod state (`aio.clip`), which Herdr saves on disk, so don't keep secrets there.
 
 ## Updating AIO
 
@@ -202,7 +199,7 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 ## What AIO touches
 
 - Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
-- Reads the clipboard every second (text only) for the Clip tab; it never leaves your Mac.
+- Reads the clipboard only when you press *+ From clipboard*, and writes it when you copy or paste an entry.
 - Network: registry.npmjs.org (latest versions) and your git remotes (`git fetch` / `pull`).
 - Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
   and Codex session files (`~/.codex/sessions`). These are not public formats and may change.
