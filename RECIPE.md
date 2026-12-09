@@ -55,7 +55,8 @@ clipboard* only; its list lives in Herdr's persisted shared state).
 - A Codex is outdated when it started before the installed `codex` file last changed (`ps -o etime` vs `stat`).
 - One toast per distinct state (shared `aio.notified`), action `mod.open {name: "aio-update"}`.
 - The primary button runs `updater.sh run` in a background herdr-core terminal (`hc run --bg --rm --no-parent`):
-  1. `claude update` / `codex update` when newer;
+  1. `claude update` / `codex update` when newer; every `codex` on PATH (unique real file) counts, the installed
+     version is the oldest one, and each behind install is updated with the `npm` in its own folder;
   2. each Claude agent older than the installed version: wait until its session status is `idle`, check Herdr's
      status is `idle` or `done`, `hc send /exit` (fallback `ctrl+c ctrl+c` after 15 s), then type
      `cd <cwd> && [CLAUDE_CONFIG_DIR='<account dir>'] claude <original flags> --resume <id>`; if claude ran
@@ -154,7 +155,9 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 - Local status every 30 s; on load: status first, then `fetch`; fetch again every 15 min or on ↻; rescan every 10 min.
 - `fetch`: 4 in parallel, 60 s timeout, `GIT_TERMINAL_PROMPT=0`, ssh `BatchMode`; failures shown per repo.
 - **Pull all**: fetch, then `git pull --ff-only` on each repo that is clean, has an upstream and no rebase/merge.
-- Click a repo ⇒ `tab.new {folder, name}`.
+- Click a repo ⇒ `pane.focus` a live non-agent terminal whose cwd is the repo, else `tab.new {folder, name}`.
+- Pull all needs a second click within 6 s; it and ↻ act on the group filter shown; a click while another job
+  runs is queued. Fetch errors show the first `fatal:`/`error:` line (or "timed out after 60 s").
 - Settings `data/aio-repos.json`: `{roots, hidden, depth}`, written with `writeTextFile` (expected snapshot).
 
 ### Watch out

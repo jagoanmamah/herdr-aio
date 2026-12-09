@@ -111,7 +111,8 @@ so rename them there.
 
 - The sidebar card shows the installed versions (`Claude 2.1.x · Codex 0.x`) and lights up when an update is out
   or agents still run an old version; a toast offers it. Click it for the dialog.
-- **Update & restart all**: `claude update` / `codex update` when needed, then for each agent:
+- **Update & restart all**: `claude update` / `codex update` when needed (when Codex is installed more than once,
+  e.g. nvm and Homebrew, every install is listed and updated with the npm next to it), then for each agent:
   wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
   `claude --resume <id>` with its original flags, `codex resume <id>` (or `--last` in the same folder).
   Working agents are never interrupted. It runs in the background; the dialog can be closed.
@@ -139,11 +140,13 @@ so rename them there.
 ## aio-repos — Repo tab
 
 - Every git repository under the watched folders: branch, uncommitted files (`~`), untracked files (`+`),
-  commits not pushed (`↑`), commits to pull (`↓`), rebase/merge/detached markers. Click a repo to open a tab there.
+  commits not pushed (`↑`), commits to pull (`↓`), rebase/merge/detached markers. Click a repo to go to a terminal already in it, else a new tab opens there.
+- Group filter (production / staging / prototype / other, from the folder names) when the list has more than one.
 - **Watched folders**: by default the folders of your Herdr spaces (or, when those are just home, where your
   terminals are working). Add or remove folders in the panel. Hover a repo and click `×` to hide it.
 - Local status every 30 s, `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout, never asks for credentials).
-- **Pull all**: fetch, then `git pull --ff-only` on clean repos with an upstream. Repos with uncommitted changes,
+- **Pull all** (click twice to confirm; acts on the group shown; a click while a refresh runs is queued):
+  fetch, then `git pull --ff-only` on clean repos with an upstream. Repos with uncommitted changes,
   no upstream or a rebase/merge in progress are skipped. It never merges, rebases, stashes or resets.
 - Settings: `~/.config/herdr-app/data/aio-repos.json`.
 
@@ -193,7 +196,7 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 | `~/.config/herdr-app/data/aio-repos.json` | watched folders, hidden repos, scan depth |
 | `~/.config/herdr-app/data/aio-accounts.json` | Claude accounts, default account, "reuse settings" |
 | `~/.config/herdr-app/data/aio-update.log` | log of the last update run |
-| `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost) |
+| `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost); untouched for 14 days ⇒ removed |
 | `~/.claude-accounts/<name>/` | the folder of each extra Claude account |
 
 ## What AIO touches

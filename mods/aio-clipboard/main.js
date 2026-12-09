@@ -158,8 +158,10 @@ export default class AioClipboard extends View {
     const pinned = shown.filter((x) => x.pinned), others = shown.filter((x) => !x.pinned);
     const label = (s) => div().pt(4).text_size(10).font_semibold().text_color(t.dim).child(s);
     let list = v_flex().gap(5);
-    if (pinned.length) { list = list.child(label(T.pinned)); pinned.forEach((x, i) => { list = list.child(this.row(t, x, `p${i}`)); }); }
-    if (others.length) { if (pinned.length) list = list.child(label(T.others)); others.forEach((x, i) => { list = list.child(this.row(t, x, `r${i}`)); }); }
+    // key from the entry itself, not its place in the list: hover and "Copied" stay on it while searching
+    const keyOf = (x) => `${x.at}-${x.text.length}`;
+    if (pinned.length) { list = list.child(label(T.pinned)); pinned.forEach((x) => { list = list.child(this.row(t, x, keyOf(x))); }); }
+    if (others.length) { if (pinned.length) list = list.child(label(T.others)); others.forEach((x) => { list = list.child(this.row(t, x, keyOf(x))); }); }
     const empty = items.length === 0 ? T.empty : shown.length === 0 ? T.noMatch : null;
     return v_flex().id("aio-clipboard").size_full().bg(t.background).p(10).gap(8).overflow_y_scroll()
       .child(h_flex().gap(6).items_center()

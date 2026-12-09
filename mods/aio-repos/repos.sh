@@ -51,16 +51,21 @@ cmd_scan() {
 }
 
 fetch_one() {
-  local r=$1 err
-  if err=$( (timeout 60 git -C "$r" fetch --quiet --prune 2>&1 || gtimeout 60 git -C "$r" fetch --quiet --prune 2>&1) 2>&1 ); then
+  local r=$1 err code to=()
+  # a 60 s limit when a timeout tool exists (macOS has none before 15; coreutils names it gtimeout)
+  if command -v timeout >/dev/null; then to=(timeout 60); elif command -v gtimeout >/dev/null; then to=(gtimeout 60); fi
+  err=$("${to[@]}" git -C "$r" fetch --quiet --prune 2>&1); code=$?
+  if [ $code -eq 0 ]; then
     jq -cn --arg p "$r" '{path:$p, ok:true}'
   else
-    jq -cn --arg p "$r" --arg e "$(echo "$err" | tail -1 | cut -c1-160)" '{path:$p, ok:false, error:$e}'
+    [ $code -eq 124 ] && err="timed out after 60 s"
+    # the first fatal:/error: line says why; else the last line
+    err=$( { printf '%s\n' "$err" | grep -m1 -E '^(fatal|error):' || printf '%s\n' "$err" | grep -v '^[[:space:]]*$' | tail -1; } | cut -c1-160)
+    jq -cn --arg p "$r" --arg e "${err:-git fetch failed (exit $code)}" '{path:$p, ok:false, error:$e}'
   fi
 }
 export -f fetch_one
 cmd_fetch() {
-  command -v timeout >/dev/null || timeout() { shift; "$@"; }
   local results
   results=$(printf '%s\0' "$@" | xargs -0 -n1 -P4 bash -c 'fetch_one "$0"' | jq -s -c '.')
   cmd_status "$@" | jq -c --argjson f "$results" '. + {fetch:$f}'

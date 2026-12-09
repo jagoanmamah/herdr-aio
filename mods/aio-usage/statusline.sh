@@ -20,6 +20,11 @@ if [ -n "$sid" ]; then
   jq -c --argjson now "$(date +%s)" --arg e "$email" '. + {captured_at: $now, account_email: ($e | select(. != "") // null)}' \
     <<<"$input" > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/$sid.json"
   rm -f "$tmp"
+  # snapshots of sessions untouched for 14 days are dropped (a live session rewrites its own every refresh)
+  stamp="$dir/.pruned"
+  if [ ! -f "$stamp" ] || [ -n "$(find "$stamp" -mmin +1440 2>/dev/null)" ]; then
+    touch "$stamp"; find "$dir" -maxdepth 1 -name '*.json' -mtime +14 -delete 2>/dev/null
+  fi
 fi
 
 jq -r '

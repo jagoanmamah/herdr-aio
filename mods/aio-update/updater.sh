@@ -55,10 +55,36 @@ herdr_claude() {
 }
 
 # ---------- Codex ----------
-cx_installed() { [ -n "$CODEX" ] && "$CODEX" --version 2>/dev/null | awk '{print $NF; exit}'; }
+# every codex install on PATH, one per real file (nvm and Homebrew npm can each have one; the shell
+# runs the first on its PATH, so an update of only one of them leaves the other running old)
+cx_all() {
+  [ -n "$CODEX" ] || return 0
+  type -ap codex 2>/dev/null | while read -r p; do printf '%s\t%s\n' "$(realpath "$p" 2>/dev/null || echo "$p")" "$p"; done \
+    | awk -F'\t' '!seen[$1]++ {print $2}'
+}
+cx_ver() { "$1" --version 2>/dev/null | awk '{print $NF; exit}'; }
+# the oldest installed version: an update is due while any install is behind
+cx_installed() { cx_all | while read -r p; do cx_ver "$p"; done | grep . | sort -V | head -1; }
+cx_installs_json() { cx_all | while read -r p; do jq -cn --arg p "$p" --arg v "$(cx_ver "$p")" '{path:$p, version:$v}'; done | jq -s -c .; }
+# update each install that is behind, with the npm next to it (so nvm's goes to nvm, Homebrew's to Homebrew)
+cx_update_all() {   # latest
+  local p v dir
+  while read -r p; do
+    v=$(cx_ver "$p"); [ -n "$v" ] && ver_lt "$v" "$1" || continue
+    dir=$(dirname "$p")
+    if [ -x "$dir/npm" ]; then
+      log "codex update $v -> $1 ($p)"
+      PATH="$dir:$PATH" "$dir/npm" install -g "@openai/codex@$1" 2>&1 | tail -3 | tee -a "$LOG"
+    else
+      log "codex update $v -> $1 ($p, codex update)"
+      "$p" update 2>&1 | tee -a "$LOG"
+    fi
+    log "codex now: $(cx_ver "$p") ($p)"
+  done < <(cx_all)
+}
 cx_latest() { curl -fsS --max-time 15 https://registry.npmjs.org/-/package/@openai/codex/dist-tags | jq -r '.latest // empty'; }
 # when the installed codex last changed (an update rewrites it)
-cx_mtime() { local p; p=$(realpath "$CODEX" 2>/dev/null || echo "$CODEX"); stat -f %m "$p" 2>/dev/null || echo 0; }
+cx_mtime() { { cx_all | while read -r p; do stat -f %m "$(realpath "$p" 2>/dev/null || echo "$p")" 2>/dev/null; done; echo 0; } | sort -n | tail -1; }
 # seconds since a process started (macOS ps has no etimes)
 age_of() { ps -o etime= -p "$1" 2>/dev/null | awk '{n=split($1,a,/[-:]/); s=0; if(n==4)s=a[1]*86400+a[2]*3600+a[3]*60+a[4]; else if(n==3)s=a[1]*3600+a[2]*60+a[3]; else s=a[1]*60+a[2]; print s}'; }
 # Herdr terminals whose foreground program is codex (native binary or the npm codex.js wrapper): "terminal pid"
@@ -128,7 +154,8 @@ cmd_status() {
   done
   local codex=null
   if [ -n "$CODEX" ]; then
-    codex=$(jq -cn --arg i "$(cx_installed)" --arg l "$(cx_latest || true)" --argjson h "$(cx_rows)" '{installed:$i, latest:$l, herdr:$h}')
+    codex=$(jq -cn --arg i "$(cx_installed)" --arg l "$(cx_latest || true)" --argjson h "$(cx_rows)" --argjson all "$(cx_installs_json)" \
+      '{installed:$i, latest:$l, herdr:$h, installs:$all}')
   fi
   jq -n --arg i "$inst" --arg l "$lat" --arg lang "$lang" --argjson s "$rows" --argjson o "$outside" --argjson cx "$codex" \
     --argjson run "$([ -n "$(running_pid)" ] && echo true || echo false)" \
@@ -159,7 +186,7 @@ restart_one() {   # terminal pid
   # one restart per terminal at a time ("Restart now" and the waiting run must not both type the resume)
   local tl="$LOCK.$t"
   mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
-  trap 'rmdir "'"$tl"'" 2>/dev/null' RETURN
+  trap 'rmdir "'"$tl"'" 2>/dev/null; trap - RETURN' RETURN
   f=$(find_sess "$pid")
   [ -n "$f" ] || { log "[$t] skip: no session data for pid $pid"; return 0; }
   local adir; adir=$(acct_of "$f" | cut -f2)
@@ -202,7 +229,7 @@ restart_one() {   # terminal pid
     log "[$t] reopened in a new pane: $cmd"
   else
     sleep 1
-    "$HC" send "$t" "cd '$cwd' && $cmd" >/dev/null
+    "$HC" send "$t" "cd $(printf %q "$cwd") && $cmd" >/dev/null
     log "[$t] OK: $cmd"
   fi
 }
@@ -211,7 +238,7 @@ cx_restart_one() {   # terminal pid
   local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
   local tl="$LOCK.$t"
   mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
-  trap 'rmdir "'"$tl"'" 2>/dev/null' RETURN
+  trap 'rmdir "'"$tl"'" 2>/dev/null; trap - RETURN' RETURN
   kill -0 "$pid" 2>/dev/null || { log "[$t] codex already exited, skip"; return 0; }
   cx_idle "$t" "$pid" || [ -n "${FORCE:-}" ] || { waiting "$t" "codex working"; return 1; }
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
@@ -232,7 +259,7 @@ cx_restart_one() {   # terminal pid
     log "[$t] reopened in a new pane: $cmd"
   else
     sleep 1
-    "$HC" send "$t" "${cwd:+cd '$cwd' && }$cmd" >/dev/null
+    "$HC" send "$t" "${cwd:+cd $(printf %q "$cwd") && }$cmd" >/dev/null
     log "[$t] OK: $cmd"
   fi
 }
@@ -254,8 +281,7 @@ cmd_run() {
   if [ -n "$CODEX" ] && [ "${1:-}" != "--no-update" ]; then
     local ci cl; ci=$(cx_installed); cl=$(cx_latest || true)
     if [ -n "$cl" ] && ver_lt "$ci" "$cl"; then
-      log "codex update $ci -> $cl"
-      "$CODEX" update 2>&1 | tee -a "$LOG"
+      cx_update_all "$cl"
       log "codex installed now: $(cx_installed)"
     fi
   fi

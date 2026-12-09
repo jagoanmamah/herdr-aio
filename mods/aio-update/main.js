@@ -26,6 +26,7 @@ const TEXT = {
     summary: (i, l, u) => `Claude Code ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxSummary: (i, l, u) => `Codex ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxIn: (n) => `Codex in Herdr (${n}) — restarted automatically`,
+    cxInstalls: (n) => `Codex is installed ${n} times; each one is updated:`,
     cxHow: "Codex: wait until idle → /quit → codex resume <same session>.",
     old: "old", current: "current", toastCxTitle: (v) => `Codex ${v} is available`,
     inHerdr: (n) => `Agents in Herdr (${n}) — restarted automatically`,
@@ -51,6 +52,7 @@ const TEXT = {
     summary: (i, l, u) => `Claude Code ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxSummary: (i, l, u) => `Codex ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxIn: (n) => `Codex di Herdr (${n}) — di-restart otomatis`,
+    cxInstalls: (n) => `Codex terpasang ${n} kali; semuanya ikut di-update:`,
     cxHow: "Codex: tunggu idle → /quit → codex resume <sesi yang sama>.",
     old: "lama", current: "terkini", toastCxTitle: (v) => `Codex ${v} tersedia`,
     inHerdr: (n) => `Agent di Herdr (${n}) — di-restart otomatis`,
@@ -202,7 +204,6 @@ export default class ClaudeUpdate extends View {
 
   // one agent now, without waiting for idle (stops its background tasks); logs into the same file
   restartNow(cx, terminal) {
-    this.forced = { ...(this.forced ?? {}), [terminal]: true };
     cx.spawn(async (cx) => {
       await hc(["run", "--bg", "--rm", "--no-parent", "--", script(), "restart", terminal, "--force"]);
       cx.notify();
@@ -272,7 +273,13 @@ export default class ClaudeUpdate extends View {
       .child(div().text_size(12).text_color(this.error ? t.blocked : t.muted).child(
         this.error ?? (!s ? T.checking : T.summary(s.installed, s.latest, a.needUpdate))))
       .when(Boolean(a?.cx), (el) => el.child(div().text_size(12).text_color(t.muted)
-        .child(T.cxSummary(a.cx.installed, a.cx.latest, a.cxUpdate))));
+        .child(T.cxSummary(a.cx.installed, a.cx.latest, a.cxUpdate))))
+      // several codex installs (nvm + Homebrew): show each, the shell runs the first on its PATH
+      .when((a?.cx?.installs ?? []).length > 1, (el) => el
+        .child(div().text_size(11).text_color(t.dim).child(T.cxInstalls(a.cx.installs.length)))
+        .children(a.cx.installs.map((x, i) => h_flex().id(`cu-cxi-${i}`).gap(8).pl(10).text_size(11)
+          .child(div().flex_1().truncate().text_color(t.dim).tooltip(x.path).child(x.path.replace(/^\/Users\/[^/]+/, "~")))
+          .child(div().flex_none().text_color(verLt(x.version, a.cx.latest) ? t.blocked : t.done).child(x.version || "?")))));
 
     let body;
     if (this.running || this.done) {

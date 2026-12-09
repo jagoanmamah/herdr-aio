@@ -15,7 +15,7 @@ const TEXT = {
   en: {
     title: "Claude accounts", add: "+ Account", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
     agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, outside: "outside Herdr", def: "default", makeDefault: "Make default", rename: "Rename",
-    remove: "Remove", sure: "Sure?", save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
+    remove: "Remove", sure: "Sure?", sureLive: (n) => `Sure? ${n} agent${n === 1 ? "" : "s"} still running`, save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
     share: "Reuse settings, MCP, plugins, skills and CLAUDE.md of the main account",
     badName: "Use letters, numbers, - or _ (max 24).", taken: "That name is already used.",
     noLimits: "limits shown after its first reply", h5: "5h", d7: "7d",
@@ -25,7 +25,7 @@ const TEXT = {
   id: {
     title: "Akun Claude", add: "+ Akun", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
     agents: (n) => `${n} agent`, outside: "di luar Herdr", def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
-    remove: "Hapus", sure: "Yakin?", save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
+    remove: "Hapus", sure: "Yakin?", sureLive: (n) => `Yakin? ${n} agent masih berjalan`, save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
     share: "Pakai setelan, MCP, plugin, skill dan CLAUDE.md dari akun utama",
     badName: "Pakai huruf, angka, - atau _ (maks 24).", taken: "Nama itu sudah dipakai.",
     noLimits: "kuota tampil setelah balasan pertama", h5: "5j", d7: "7h",
@@ -192,7 +192,7 @@ export default class AioAccounts extends View {
         .when(hovered, (el) => el
           .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); })))
         .when(hovered && !main, (el) => el
-          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? T.sure : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))))
+          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? (a.agents > 0 ? T.sureLive(a.agents) : T.sure) : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))))
       .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a)));
   }
 

@@ -28,7 +28,9 @@ const TEXT = {
     reasons: { "no upstream": "no upstream", "uncommitted changes": "uncommitted changes", "rebase/merge in progress": "rebase/merge in progress" },
     dirty: "uncommitted files", untracked: "untracked files", ahead: "commits not pushed", behind: "commits to pull",
     noUpstream: "no upstream", detached: "detached HEAD",
-    hint: "Click a repo to open a tab there. Pull all only fast-forwards clean repos; it never merges, rebases or discards changes.",
+    hint: "Click a repo to go to its terminal (or open a tab there). Pull all works on the group shown and only fast-forwards clean repos; it never merges, rebases or discards changes.",
+    pullConfirm: (n) => `Pull ${n} repo${n === 1 ? "" : "s"}?`, queued: (a) => a === "pull" ? "pull queued…" : "fetch queued…",
+    groups: { all: "All groups", production: "production", staging: "staging", prototype: "prototype", other: "other" },
   },
   id: {
     title: "Repositori", pullAll: "Pull semua", pulling: "Menarik…", fetching: "Mengecek remote…", addFolder: "+ Folder",
@@ -42,9 +44,16 @@ const TEXT = {
     reasons: { "no upstream": "tanpa upstream", "uncommitted changes": "ada perubahan belum di-commit", "rebase/merge in progress": "sedang rebase/merge" },
     dirty: "file berubah belum di-commit", untracked: "file baru belum dilacak", ahead: "commit belum di-push", behind: "commit belum ditarik",
     noUpstream: "tanpa upstream", detached: "detached HEAD",
-    hint: "Klik repo untuk membuka tab di sana. Pull semua hanya fast-forward repo yang bersih; tidak pernah merge, rebase, atau membuang perubahan.",
+    hint: "Klik repo untuk pindah ke terminalnya (atau buka tab baru di sana). Pull semua berlaku untuk grup yang tampil dan hanya fast-forward repo yang bersih; tidak pernah merge, rebase, atau membuang perubahan.",
+    pullConfirm: (n) => `Pull ${n} repo?`, queued: (a) => a === "pull" ? "pull menunggu antrean…" : "fetch menunggu antrean…",
+    groups: { all: "Semua grup", production: "production", staging: "staging", prototype: "prototype", other: "lainnya" },
   },
 };
+
+// production / staging / prototype from the folder layout of the monorepo
+const groupOf = (p) => /\/prototype(\/|$)/.test(p) ? "prototype" : /\/staging(\/|$)/.test(p) ? "staging"
+  : /\/production(\/|$)/.test(p) ? "production" : "other";
+const PULL_CONFIRM_MS = 6000;
 
 const needsAttention = (r) => r.branch !== undefined && (r.dirty > 0 || r.behind > 0 || r.ahead > 0 || r.state || r.detached || !r.upstream || r.fetchError);
 
@@ -60,6 +69,9 @@ export default class RepoBoard extends View {
     this.showHidden = false;
     this.showRoots = false;
     this.hover = null;
+    this.group = "all";
+    this.pending = null;        // "pull" | "fetch" asked for while another job ran
+    this.confirmPullAt = 0;     // first click on Pull all (second click within 6 s runs it)
     if (checking()) return;
     cx.spawn(async (cx) => {
       try {
@@ -90,6 +102,33 @@ export default class RepoBoard extends View {
   }
   hidden() { return this.settings?.hidden ?? []; }
   visibleRepos() { const h = new Set(this.hidden()); return this.repos.filter((p) => !h.has(p)); }
+  // the repos Pull all / fetch act on: the visible ones of the group shown
+  targets() { const list = this.visibleRepos(); return this.group === "all" ? list : list.filter((p) => groupOf(p) === this.group); }
+
+  // a job ended: run what was clicked while it was going
+  finish(cx) {
+    this.busy = null;
+    cx.notify();
+    const next = this.pending;
+    this.pending = null;
+    if (next === "pull") this.pullAll(cx);
+    else if (next === "fetch") this.fetch(cx, true);
+  }
+
+  askPull(cx) {
+    if (this.busy === "pull") return;
+    if (Date.now() - this.confirmPullAt < PULL_CONFIRM_MS) { this.confirmPullAt = 0; this.pullAll(cx); }
+    else this.confirmPullAt = Date.now();
+    cx.notify();
+  }
+
+  // go to a terminal already working in the repo, else open a new tab there
+  openRepo(path, name) {
+    const t = terminals().find((x) => x.cwd === path && x.state === "live" && !x.agent && x.where
+      && !String(x.address).includes(":"));
+    if (t) run("pane.focus", { terminal: t.address });
+    else run("tab.new", { folder: path, name });
+  }
 
   async save(cx, patch) {
     const next = { roots: this.settings?.roots ?? [], hidden: this.hidden(), depth: this.settings?.depth ?? 5, ...patch };
@@ -121,8 +160,7 @@ export default class RepoBoard extends View {
         const d = await this.sh(["scan", String(this.settings?.depth ?? 5), ...this.roots()], 30000);
         this.repos = d.repos; this.scannedAt = Date.now(); this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
-      this.busy = null;
-      cx.notify();
+      this.finish(cx);
       this.refresh(cx, thenFetch && !this.fetchedAt);   // local status first (fast), then fetch
     });
   }
@@ -137,39 +175,45 @@ export default class RepoBoard extends View {
         for (const r of d.repos) this.status[r.path] = r;
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
-      this.busy = null;
-      cx.notify();
-      if (thenFetch) this.fetch(cx);
+      if (thenFetch && !this.pending) this.pending = "fetch";
+      this.finish(cx);
     });
   }
 
-  fetch(cx) {
-    const list = this.visibleRepos();
-    if (this.busy || list.length === 0) return;
+  fetch(cx, user) {
+    const list = user ? this.targets() : this.visibleRepos();
+    if (list.length === 0) return;
+    if (this.busy) {   // a click while another job runs: do it right after
+      if (user && this.busy !== "fetch" && this.busy !== "pull" && !this.pending) { this.pending = "fetch"; cx.notify(); }
+      return;
+    }
     this.busy = "fetch";
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const d = await this.sh(["fetch", ...list], 600000);
         for (const r of d.repos) this.status[r.path] = r;
-        this.fetchErr = Object.fromEntries((d.fetch ?? []).filter((f) => !f.ok).map((f) => [f.path, f.error]));
+        this.mergeFetchErr(d.fetch);
         this.fetchedAt = Date.now(); this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
-      this.busy = null;
-      cx.notify();
+      this.finish(cx);
     });
   }
 
   pullAll(cx) {
-    const list = this.visibleRepos();
-    if (this.busy || list.length === 0) return;
+    const list = this.targets();
+    if (list.length === 0) return;
+    if (this.busy) {
+      if (this.busy !== "pull") { this.pending = "pull"; cx.notify(); }
+      return;
+    }
     this.busy = "pull";
     this.pull = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         await this.sh(["fetch", ...list], 600000).then((d) => {
-          this.fetchErr = Object.fromEntries((d.fetch ?? []).filter((f) => !f.ok).map((f) => [f.path, f.error]));
+          this.mergeFetchErr(d.fetch);
           this.fetchedAt = Date.now();
         });
         const d = await this.sh(["pull", ...list], 900000);
@@ -178,9 +222,12 @@ export default class RepoBoard extends View {
         for (const r of s.repos) this.status[r.path] = r;
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
-      this.busy = null;
-      cx.notify();
+      this.finish(cx);
     });
+  }
+
+  mergeFetchErr(list) {   // only the repos just fetched change
+    for (const f of list ?? []) { if (f.ok) delete this.fetchErr[f.path]; else this.fetchErr[f.path] = f.error; }
   }
 
   addFolder(cx) {
@@ -215,8 +262,8 @@ export default class RepoBoard extends View {
     return rel || root.split("/").pop();
   }
 
-  badge(text, color, tip) {
-    return div().id(`rb-b-${text}-${tip}`).flex_none().px(5).py(1).rounded(4).text_size(10.5).font_semibold()
+  badge(path, text, color, tip) {
+    return div().id(`rb-b-${path}-${text}`).flex_none().px(5).py(1).rounded(4).text_size(10.5).font_semibold()
       .bg(theme().hover).text_color(color).tooltip(tip).child(text);
   }
 
@@ -229,11 +276,11 @@ export default class RepoBoard extends View {
     const parent = cut < 0 ? "" : rel.slice(0, cut).replace(/^microservices\//, "").replace(/^microservices$/, "");
     const badges = [];
     if (r) {
-      if (r.state) badges.push(this.badge(r.state, RED, r.state));
-      if (r.behind > 0) badges.push(this.badge(`↓${r.behind}`, RED, `${r.behind} ${T.behind}`));
-      if (r.ahead > 0) badges.push(this.badge(`↑${r.ahead}`, YELLOW, `${r.ahead} ${T.ahead}`));
-      if (r.dirty > 0) badges.push(this.badge(`~${r.dirty}`, YELLOW, `${r.dirty} ${T.dirty}`));
-      if (r.untracked > 0) badges.push(this.badge(`+${r.untracked}`, t.dim, `${r.untracked} ${T.untracked}`));
+      if (r.state) badges.push(this.badge(path, r.state, RED, r.state));
+      if (r.behind > 0) badges.push(this.badge(path, `↓${r.behind}`, RED, `${r.behind} ${T.behind}`));
+      if (r.ahead > 0) badges.push(this.badge(path, `↑${r.ahead}`, YELLOW, `${r.ahead} ${T.ahead}`));
+      if (r.dirty > 0) badges.push(this.badge(path, `~${r.dirty}`, YELLOW, `${r.dirty} ${T.dirty}`));
+      if (r.untracked > 0) badges.push(this.badge(path, `+${r.untracked}`, t.dim, `${r.untracked} ${T.untracked}`));
     }
     const branch = !r ? "…" : r.detached ? T.detached : r.branch + (r.upstream ? "" : ` · ${T.noUpstream}`);
     const branchWarn = Boolean(r?.detached || (r && !r.upstream));
@@ -241,7 +288,7 @@ export default class RepoBoard extends View {
       .when(hovered, (el) => el.bg(t.hover))
       .on_hover((h, cx) => { this.hover = h ? path : (this.hover === path ? null : this.hover); cx.notify(); })
       .tooltip(path)
-      .on_click(() => run("tab.new", { folder: path, name }))
+      .on_click(() => this.openRepo(path, name))
       .child(h_flex().gap(6).items_center()
         .child(div().flex_none().size(7).rounded(4).bg(color))
         .child(div().flex_1().truncate().text_size(12).font_semibold().text_color(t.foreground).child(name))
@@ -309,25 +356,36 @@ export default class RepoBoard extends View {
     const list = this.visibleRepos();
     const rows = list.map((p) => ({ ...(this.status[p] ?? { path: p }), fetchError: this.fetchErr[p] }));
     const counts = { repos: list.length, dirty: rows.filter((r) => r.dirty > 0).length, behind: rows.filter((r) => r.behind > 0).length };
-    const shown = this.filter === "attention" ? rows.filter(needsAttention) : rows;
+    const groups = [...new Set(list.map(groupOf))];
+    if (this.group !== "all" && !groups.includes(this.group)) this.group = "all";
+    const inGroup = this.group === "all" ? rows : rows.filter((r) => groupOf(r.path) === this.group);
+    const shown = this.filter === "attention" ? inGroup.filter(needsAttention) : inGroup;
+    const confirming = Date.now() - this.confirmPullAt < PULL_CONFIRM_MS;
+    const pullable = this.targets().filter((p) => { const r = this.status[p]; return !r || (r.upstream && r.dirty === 0 && !r.state); }).length;
+    const chip = (key) => div().id(`rb-g-${key}`).px(6).py(1).rounded(4).text_size(10.5).cursor_pointer()
+      .when(this.group === key, (el) => el.bg(t.selected ?? t.hover).text_color(t.foreground))
+      .when(this.group !== key, (el) => el.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
+      .on_click((_e, cx) => { this.group = key; this.confirmPullAt = 0; cx.notify(); }).child(T.groups[key] ?? key);
     const mins = this.fetchedAt ? Math.floor((Date.now() - this.fetchedAt) / 60000) : null;
     const tab = (key, label) => div().id(`rb-f-${key}`).px(7).py(2).rounded(5).text_size(11).cursor_pointer()
       .when(this.filter === key, (el) => el.bg(t.selected ?? t.hover).text_color(t.foreground))
       .when(this.filter !== key, (el) => el.text_color(t.dim))
       .on_click((_e, cx) => { this.filter = key; cx.notify(); }).child(label);
-    const busyText = this.busy === "pull" ? T.pulling : this.busy === "fetch" ? T.fetching : null;
+    const busyText = this.pending ? T.queued(this.pending) : this.busy === "pull" ? T.pulling : this.busy === "fetch" ? T.fetching : null;
 
     return v_flex().id("rb-board").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(46).flex_none().px(14).gap(8).items_center()
         .child(div().flex_1().text_size(13).font_semibold().child(T.title))
         .child(this.busy === "pull" ? div().text_size(11.5).text_color(t.dim).child(T.pulling)
-          : this.button(t, "rb-pull", T.pullAll, (cx) => this.pullAll(cx), true, T.hint))
+          : this.button(t, "rb-pull", confirming ? T.pullConfirm(pullable) : T.pullAll, (cx) => this.askPull(cx), true, T.hint))
         .child(div().id("rb-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-          .tooltip(`git fetch · ${T.fetched(mins)}`).on_click((_e, cx) => this.fetch(cx)).child("↻")))
+          .tooltip(`git fetch · ${T.fetched(mins)}`).on_click((_e, cx) => this.fetch(cx, true)).child("↻")))
       .child(v_flex().id("rb-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(6)
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
         .child(h_flex().px(2).gap(4).items_center()
-          .child(tab("all", T.all)).child(tab("attention", `${T.attention} (${rows.filter(needsAttention).length})`)))
+          .child(tab("all", T.all)).child(tab("attention", `${T.attention} (${inGroup.filter(needsAttention).length})`)))
+        .when(groups.length > 1, (el) => el.child(h_flex().px(2).gap(3).items_center().flex_wrap()
+          .children(["all", ...["production", "staging", "prototype", "other"].filter((g) => groups.includes(g))].map(chip))))
         .child(h_flex().px(2).gap(6).text_size(10.5).text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child(T.summary(counts)))
           .when(Boolean(busyText), (el) => el.child(div().flex_none().text_color(YELLOW).child(busyText))))
