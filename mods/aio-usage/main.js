@@ -4,7 +4,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, agents, run, theme, appHome, shared, checking, window } from "herdr";
+import { exec, agents, run, theme, appHome, shared, checking, window, layout } from "herdr";
 
 const NAME = "aio-usage";
 const script = () => `${appHome()}/mods/${NAME}/usage.sh`;
@@ -12,6 +12,20 @@ const mcpScript = () => `${appHome()}/mods/${NAME}/mcp.sh`;
 const MCP_EVERY = 5 * 60 * 1000;
 const pluginScript = () => `${appHome()}/mods/${NAME}/plugins.sh`;
 const PLUGINS_EVERY = 60 * 1000;
+// Whether this mod's block is on screen: no hidden node on the way to it, and every stack on the way shows it.
+// Hidden stack children keep running in Herdr, so polls skip while this is false. Not in the layout: shown.
+function onScreen(mod) {
+  const walk = (n, path) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.content?.mod === mod) return [...path, n];
+    for (const c of n.children ?? []) { const f = walk(c, [...path, n]); if (f) return f; }
+    return null;
+  };
+  const path = walk(layout(), []);
+  if (!path) return true;
+  return path.every((n, i) => !n.hidden && !(n.type === "stack" && n.active && path[i + 1] && n.active !== path[i + 1].id));
+}
+const REFRESH_EVERY = 15000;
 const MCP_COLOR = { connected: "#22c55e", auth: "#facc15", failed: "#ef4444", disabled: null, unknown: null };
 
 // List prices per million tokens (Claude API docs, 2026-11). Cache writes: 1.25x input (5 min), 2x (1 h).
@@ -92,8 +106,11 @@ export default class ClaudeUsage extends View {
     this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
     if (checking()) return;
     this.refresh(cx);
-    cx.timer.every(15000, (cx) => {
-      if (window()?.visible === false) return;
+    // a short tick that only works while the Usage tab is on screen: opening it catches up within 3 s
+    this.tickAt = Date.now();
+    cx.timer.every(3000, (cx) => {
+      if (window()?.visible === false || !onScreen(NAME) || Date.now() - this.tickAt < REFRESH_EVERY) return;
+      this.tickAt = Date.now();
       this.refresh(cx);
       if (!this.mcp || Date.now() - this.mcp.checked_at * 1000 > MCP_EVERY) this.refreshMcp(cx);
       if (!this.plugins || Date.now() - this.plugins.checked_at * 1000 > PLUGINS_EVERY) this.refreshPlugins(cx);

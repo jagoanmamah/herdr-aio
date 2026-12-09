@@ -105,7 +105,7 @@ Header "Agent usage" with ↻. Then:
 - **Plugins** card: Installed (open) and Built-in (folded), green dot when enabled, version or 🔒.
 
 ### How it behaves
-- `usage.sh` every 15 s while the window is visible; MCP (`mcp.sh`, ~8 s) every 5 min; plugins every minute.
+- `usage.sh` every 15 s while the window is visible and the Usage tab is on screen; MCP (`mcp.sh`, ~8 s) every 5 min; plugins every minute.
 - Per Claude session: transcript `<account dir>/projects/*/<id>.jsonl` plus `subagents/*.jsonl`, deduplicated
   by message id, tokens per model; context = last main-thread usage. The statusLine snapshot
   (`<account dir>/statusline-cache/<id>.json`, written by `statusline.sh`) wins for context %, window and cost.
@@ -152,13 +152,15 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 ### How it behaves
 - Watched folders: saved ones, else the Herdr spaces' folders, else the terminals' working folders (not home);
   nested folders are dropped. `repos.sh scan <depth 5> <roots>` (skips node_modules, vendor, .venv, dist, build, .next, Pods).
-- Local status every 30 s; on load: status first, then `fetch`; fetch again every 15 min or on ↻; rescan every 10 min.
+- A 3 s tick does the work only while the Repo tab is on screen (`onScreen`: no hidden node and every stack on the
+  way shows it; Herdr keeps hidden stack children running). Local status every 30 s; on load: status first, then `fetch`; fetch again every 15 min or on ↻; rescan every 10 min.
 - `fetch`: 4 in parallel, 60 s timeout, `GIT_TERMINAL_PROMPT=0`, ssh `BatchMode`; failures shown per repo.
-- **Pull all**: fetch, then `git pull --ff-only` on each repo that is clean, has an upstream and no rebase/merge.
+- **Pull all**: fetch, then `git merge --ff-only @{upstream}` (no second network round) on each repo that is clean,
+  has an upstream and no rebase/merge.
 - Click a repo ⇒ `pane.focus` a live non-agent terminal whose cwd is the repo, else `tab.new {folder, name}`.
 - Pull all needs a second click within 6 s; it and ↻ act on the group filter shown; a click while another job
   runs is queued. Fetch errors show the first `fatal:`/`error:` line (or "timed out after 60 s").
-- Settings `data/aio-repos.json`: `{roots, hidden, depth}`, written with `writeTextFile` (expected snapshot).
+- Settings `data/aio-repos.json`: `{roots, hidden, depth, group, filter}`, written with `writeTextFile` (expected snapshot).
 
 ### Watch out
 - Don't count repos without a status yet as "needs attention".
@@ -183,7 +185,7 @@ Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr ter
 - An account is a `CLAUDE_CONFIG_DIR` folder; `default` is `~/.claude` (with `~/.claude.json`); others live in
   `~/.claude-accounts/<name>` with their own `.claude.json`. List in `data/aio-accounts.json`:
   `{accounts: [{name, dir}], defaultAccount, share, mainName}`.
-- `accounts.sh status` every 30 s: login from `.claude.json` → `oauthAccount` (email, org), live interactive
+- `accounts.sh status` every 30 s while the Accounts tab is on screen: login from `.claude.json` → `oauthAccount` (email, org), live interactive
   sessions in `<dir>/sessions`, plan limits from the freshest `<dir>/statusline-cache` snapshot. Each session pid is matched to the Herdr
   terminal whose `hc get <t>` `foreground.pid` equals it; `labels.where` gives `space / tab` (`agentList`).
 - Add: `accounts.sh init <dir> [share]` then `tab.new {argv: ["env", "CLAUDE_CONFIG_DIR=<dir>", "claude"]}` so the

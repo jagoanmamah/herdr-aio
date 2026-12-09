@@ -3,7 +3,8 @@
 #   repos.sh scan <depth> <root>...      git repositories under the roots (skips node_modules, vendor, ...)
 #   repos.sh status <repo>...            branch, uncommitted files, ahead/behind upstream (as of the last fetch), state
 #   repos.sh fetch <repo>...             git fetch (parallel, 4 at a time, 60 s each), then status
-#   repos.sh pull <repo>...              git pull --ff-only, only on clean repos with an upstream; one result per repo
+#   repos.sh pull <repo>...              fast-forward to the fetched upstream (git merge --ff-only @{upstream}, no
+#                                        network: run fetch first), only on clean repos with an upstream; one result per repo
 # Never merges, rebases, stashes or resets.
 set -uo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
@@ -79,12 +80,12 @@ cmd_pull() {
     if [ -n "$(jq -r '.state // empty' <<<"$s")" ]; then jq -cn --arg p "$r" '{path:$p, result:"skipped", reason:"rebase/merge in progress"}'; continue; fi
     local before after out
     before=$(git -C "$r" rev-parse HEAD 2>/dev/null)
-    if out=$(git -C "$r" pull --ff-only --quiet 2>&1); then
+    if out=$(git -C "$r" merge --ff-only --quiet '@{upstream}' 2>&1); then
       after=$(git -C "$r" rev-parse HEAD 2>/dev/null)
       if [ "$before" = "$after" ]; then jq -cn --arg p "$r" '{path:$p, result:"uptodate"}'
       else jq -cn --arg p "$r" --argjson n "$(git -C "$r" rev-list --count "$before..$after")" '{path:$p, result:"updated", commits:$n}'; fi
     else
-      jq -cn --arg p "$r" --arg e "$(echo "$out" | tail -1 | cut -c1-160)" '{path:$p, result:"failed", reason:$e}'
+      jq -cn --arg p "$r" --arg e "$( { printf '%s\n' "$out" | grep -m1 -E '^(fatal|error):' || printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1; } | cut -c1-160)" '{path:$p, result:"failed", reason:$e}'
     fi
   done | jq -s -c '{pull:.}'
 }

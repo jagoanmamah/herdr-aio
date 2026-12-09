@@ -144,11 +144,12 @@ so rename them there.
 - Group filter (production / staging / prototype / other, from the folder names) when the list has more than one.
 - **Watched folders**: by default the folders of your Herdr spaces (or, when those are just home, where your
   terminals are working). Add or remove folders in the panel. Hover a repo and click `×` to hide it.
-- Local status every 30 s, `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout, never asks for credentials).
+- Local status every 30 s while the Repo tab is on screen (hidden tabs don't poll; opening one catches up within 3 s),
+  `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout, never asks for credentials).
 - **Pull all** (click twice to confirm; acts on the group shown; a click while a refresh runs is queued):
-  fetch, then `git pull --ff-only` on clean repos with an upstream. Repos with uncommitted changes,
+  fetch, then fast-forward (`git merge --ff-only @{upstream}`, no second fetch) on clean repos with an upstream. Repos with uncommitted changes,
   no upstream or a rebase/merge in progress are skipped. It never merges, rebases, stashes or resets.
-- Settings: `~/.config/herdr-app/data/aio-repos.json`.
+- Settings: `~/.config/herdr-app/data/aio-repos.json` (also keeps the group and filter you picked).
 
 ## aio-accounts — Accounts tab
 

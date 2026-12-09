@@ -5,7 +5,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, run, theme, appHome, home, spaces, terminals, shared, checking, window, pickFolder, readTextFile, writeTextFile } from "herdr";
+import { exec, run, theme, appHome, home, spaces, terminals, shared, checking, window, layout, pickFolder, readTextFile, writeTextFile } from "herdr";
 
 const NAME = "aio-repos";
 const script = () => `${appHome()}/mods/${NAME}/repos.sh`;
@@ -14,6 +14,20 @@ const STATUS_EVERY = 30 * 1000;
 const FETCH_EVERY = 15 * 60 * 1000;
 const SCAN_EVERY = 10 * 60 * 1000;
 const GREEN = "#22c55e", YELLOW = "#facc15", RED = "#ef4444";
+
+// Whether this mod's block is on screen: no hidden node on the way to it, and every stack on the way shows it.
+// Hidden stack children keep running in Herdr, so polls skip while this is false. Not in the layout: shown.
+function onScreen(mod) {
+  const walk = (n, path) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.content?.mod === mod) return [...path, n];
+    for (const c of n.children ?? []) { const f = walk(c, [...path, n]); if (f) return f; }
+    return null;
+  };
+  const path = walk(layout(), []);
+  if (!path) return true;
+  return path.every((n, i) => !n.hidden && !(n.type === "stack" && n.active && path[i + 1] && n.active !== path[i + 1].id));
+}
 
 const TEXT = {
   en: {
@@ -78,10 +92,16 @@ export default class RepoBoard extends View {
         this.settingsText = await readTextFile(settingsPath());
         this.settings = this.settingsText ? JSON.parse(this.settingsText) : null;
       } catch (_e) { this.settings = null; }
+      this.group = this.settings?.group ?? "all";
+      this.filter = this.settings?.filter ?? "all";
       this.scan(cx, true);
     });
-    cx.timer.every(STATUS_EVERY, (cx) => {
-      if (window()?.visible === false) return;
+    // a short tick that only works while the Repo tab is on screen: opening it catches up within 3 s
+    this.tickAt = Date.now();
+    cx.timer.every(3000, (cx) => {
+      if (window()?.visible === false || !onScreen(NAME)) return;
+      if (Date.now() - this.tickAt < STATUS_EVERY) return;
+      this.tickAt = Date.now();
       if (Date.now() - (this.scannedAt ?? 0) > SCAN_EVERY) this.scan(cx, false);
       else if (Date.now() - (this.fetchedAt ?? 0) > FETCH_EVERY) this.fetch(cx);
       else this.refresh(cx);
@@ -113,12 +133,17 @@ export default class RepoBoard extends View {
     this.pending = null;
     if (next === "pull") this.pullAll(cx);
     else if (next === "fetch") this.fetch(cx, true);
+    else if (next === "autofetch") this.fetch(cx, false);
   }
 
   askPull(cx) {
     if (this.busy === "pull") return;
     if (Date.now() - this.confirmPullAt < PULL_CONFIRM_MS) { this.confirmPullAt = 0; this.pullAll(cx); }
-    else this.confirmPullAt = Date.now();
+    else {
+      const at = this.confirmPullAt = Date.now();
+      // the button goes back to "Pull all" when the 6 s run out
+      cx.timer.after(PULL_CONFIRM_MS + 50, (cx) => { if (this.confirmPullAt === at) { this.confirmPullAt = 0; cx.notify(); } });
+    }
     cx.notify();
   }
 
@@ -131,7 +156,7 @@ export default class RepoBoard extends View {
   }
 
   async save(cx, patch) {
-    const next = { roots: this.settings?.roots ?? [], hidden: this.hidden(), depth: this.settings?.depth ?? 5, ...patch };
+    const next = { ...(this.settings ?? {}), roots: this.settings?.roots ?? [], hidden: this.hidden(), depth: this.settings?.depth ?? 5, ...patch };
     const text = JSON.stringify(next, null, 2) + "\n";
     try {
       await exec("/bin/mkdir", ["-p", `${appHome()}/data`]);
@@ -175,7 +200,7 @@ export default class RepoBoard extends View {
         for (const r of d.repos) this.status[r.path] = r;
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
-      if (thenFetch && !this.pending) this.pending = "fetch";
+      if (thenFetch && !this.pending) this.pending = "autofetch";
       this.finish(cx);
     });
   }
@@ -224,6 +249,12 @@ export default class RepoBoard extends View {
       } catch (e) { this.error = String(e?.message ?? e); }
       this.finish(cx);
     });
+  }
+
+  // group and filter are kept in the settings file, so they survive a restart
+  saveView(cx) {
+    if (this.settings?.group === this.group && this.settings?.filter === this.filter) return;
+    cx.spawn(async (cx) => { try { await this.save(cx, { group: this.group, filter: this.filter }); } catch (_e) { /* not worth an error */ } });
   }
 
   mergeFetchErr(list) {   // only the repos just fetched change
@@ -365,12 +396,12 @@ export default class RepoBoard extends View {
     const chip = (key) => div().id(`rb-g-${key}`).px(6).py(1).rounded(4).text_size(10.5).cursor_pointer()
       .when(this.group === key, (el) => el.bg(t.selected ?? t.hover).text_color(t.foreground))
       .when(this.group !== key, (el) => el.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
-      .on_click((_e, cx) => { this.group = key; this.confirmPullAt = 0; cx.notify(); }).child(T.groups[key] ?? key);
+      .on_click((_e, cx) => { this.group = key; this.confirmPullAt = 0; cx.notify(); this.saveView(cx); }).child(T.groups[key] ?? key);
     const mins = this.fetchedAt ? Math.floor((Date.now() - this.fetchedAt) / 60000) : null;
     const tab = (key, label) => div().id(`rb-f-${key}`).px(7).py(2).rounded(5).text_size(11).cursor_pointer()
       .when(this.filter === key, (el) => el.bg(t.selected ?? t.hover).text_color(t.foreground))
       .when(this.filter !== key, (el) => el.text_color(t.dim))
-      .on_click((_e, cx) => { this.filter = key; cx.notify(); }).child(label);
+      .on_click((_e, cx) => { this.filter = key; cx.notify(); this.saveView(cx); }).child(label);
     const busyText = this.pending ? T.queued(this.pending) : this.busy === "pull" ? T.pulling : this.busy === "fetch" ? T.fetching : null;
 
     return v_flex().id("rb-board").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)

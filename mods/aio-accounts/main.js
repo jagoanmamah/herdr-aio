@@ -4,12 +4,27 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, run, theme, appHome, home, shared, checking, window, focused, spaces, readTextFile, writeTextFile } from "herdr";
+import { exec, run, theme, appHome, home, shared, checking, window, layout, focused, spaces, readTextFile, writeTextFile } from "herdr";
 
 const NAME = "aio-accounts";
 const script = () => `${appHome()}/mods/${NAME}/accounts.sh`;
 const file = () => `${appHome()}/data/aio-accounts.json`;
 const GREEN = "#22c55e", YELLOW = "#facc15", RED = "#ef4444";
+const REFRESH_EVERY = 30000;
+
+// Whether this mod's block is on screen: no hidden node on the way to it, and every stack on the way shows it.
+// Hidden stack children keep running in Herdr, so polls skip while this is false. Not in the layout: shown.
+function onScreen(mod) {
+  const walk = (n, path) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.content?.mod === mod) return [...path, n];
+    for (const c of n.children ?? []) { const f = walk(c, [...path, n]); if (f) return f; }
+    return null;
+  };
+  const path = walk(layout(), []);
+  if (!path) return true;
+  return path.every((n, i) => !n.hidden && !(n.type === "stack" && n.active && path[i + 1] && n.active !== path[i + 1].id));
+}
 
 const TEXT = {
   en: {
@@ -53,7 +68,13 @@ export default class AioAccounts extends View {
       } catch (_e) { /* keep defaults */ }
       this.refresh(cx);
     });
-    cx.timer.every(30000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
+    // a short tick that only works while the Accounts tab is on screen: opening it catches up within 3 s
+    this.tickAt = Date.now();
+    cx.timer.every(3000, (cx) => {
+      if (window()?.visible === false || !onScreen(NAME) || Date.now() - this.tickAt < REFRESH_EVERY) return;
+      this.tickAt = Date.now();
+      this.refresh(cx);
+    });
   }
 
   T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
