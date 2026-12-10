@@ -73,6 +73,7 @@ const TEXT = {
     plugins: "Plugins", plInstalled: "Installed", plBuiltin: "Built-in", plOn: "on", plOff: "off", plLocked: "locked by your organization",
     plCount: (on, n) => `${on} on / ${n}`,
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
+    left: (d, h) => d > 0 ? `${d}d ${h}h left` : `${h}h left`,
   },
   id: {
     title: "Pemakaian Claude", plan: "Kuota paket", thisAgent: "agent ini", h5: "5 jam", d7: "Mingguan", resets: "reset",
@@ -89,6 +90,7 @@ const TEXT = {
     plugins: "Plugin", plInstalled: "Terpasang", plBuiltin: "Bawaan", plOn: "aktif", plOff: "mati", plLocked: "dikunci organisasi",
     plCount: (on, n) => `${on} aktif / ${n}`,
     noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
+    left: (d, h) => d > 0 ? `sisa ${d} hari ${h} jam` : `sisa ${h} jam`,
   },
 };
 
@@ -238,6 +240,15 @@ export default class ClaudeUsage extends View {
     return d.toDateString() === now.toDateString() ? hm : `${T.days[d.getDay()]} ${hm}`;
   }
 
+  // time left until a reset, e.g. "5d 17h left"; for the weekly window
+  leftText(epoch) {
+    if (!epoch) return "";
+    const ms = epoch * 1000 - Date.now();
+    if (ms <= 0) return "";
+    const hours = Math.ceil(ms / 3600e3), d = Math.floor(hours / 24), h = hours % 24;
+    return this.T().left(d, h);
+  }
+
   bar(t, pct, h = 5) {
     const p = Math.max(0, Math.min(100, pct ?? 0));
     const color = p >= 85 ? "#ef4444" : p >= 60 ? "#facc15" : "#22c55e";  // bright red / yellow / green
@@ -246,12 +257,14 @@ export default class ClaudeUsage extends View {
 
   planCard(t) {
     const T = this.T(), rl = this.data?.rateLimits;
-    const line = (label, w) => v_flex().gap(4)
+    const line = (label, w, showLeft = label === T.d7) => v_flex().gap(4)
       .child(h_flex().text_size(11.5)
         .child(div().flex_1().text_color(t.foreground).child(label))
         .child(div().text_color(t.muted).child(w ? `${Math.round(w.used_percentage)}%` : "—")))
       .child(this.bar(t, w?.used_percentage))
-      .child(div().text_size(10.5).text_color(t.dim).child(w?.resets_at ? `${T.resets} ${this.resetText(w.resets_at)}` : ""));
+      .child(div().text_size(10.5).text_color(t.dim).child(w?.resets_at
+        ? `${T.resets} ${this.resetText(w.resets_at)}${showLeft && this.leftText(w.resets_at) ? ` · ${this.leftText(w.resets_at)}` : ""}`
+        : ""));
     const cl = this.data?.codexLimits;
     const cxw = (w) => w && typeof w.used_percent === "number"
       ? { used_percentage: w.used_percent, resets_at: typeof w.resets_at === "number" ? w.resets_at : null } : null;
