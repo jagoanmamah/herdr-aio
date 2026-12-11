@@ -7,6 +7,8 @@
 #                                  outdated Claude session in Herdr and resume the SAME session
 #                                  (claude --resume <id>). Busy agents are waited for, never interrupted.
 #   updater.sh restart <terminal>  Restart + resume one Herdr terminal (for testing).
+#   updater.sh self-status [--force]  JSON: is a newer AIO (these mods) on GitHub? Checks once a day.
+#   updater.sh self-update         Install the newer AIO mods (Herdr reloads them live).
 #
 # Codex: installed vs npm @openai/codex, `codex update`, and every Codex in a Herdr terminal that was
 # started before the installed codex changed is restarted with `codex resume <id>` (else --last, same folder).
@@ -306,8 +308,95 @@ cmd_run() {
   log "=== done ==="
 }
 
+# ---------- AIO itself ----------
+# A private clone of the AIO repo (never edited by hand) is fetched once a day and compared with the
+# installed mods. "Update available" = the repo moved past the commit installed last AND its mods differ
+# from the installed ones (so local edits on an up-to-date install, or a push of what is already
+# installed, never raise it).
+AIO_REPO="${AIO_REPO:-https://github.com/jagoanmamah/herdr-aio.git}"
+AIO_BRANCH="${AIO_BRANCH:-main}"
+APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+SELF="$APP_HOME/data/aio-self"
+SELF_STATE="$APP_HOME/data/aio-self.json"
+SELF_EVERY=86400   # check once a day
+SELF_RETRY=3600    # after a failed check (offline), try again in an hour
+
+self_fetch() {
+  export GIT_TERMINAL_PROMPT=0
+  local g=(git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20)
+  if [ -d "$SELF/.git" ]; then
+    "${g[@]}" -C "$SELF" fetch -q --depth 30 origin "$AIO_BRANCH" 2>&1 && git -C "$SELF" reset -q --hard FETCH_HEAD
+  else
+    rm -rf "$SELF"; mkdir -p "$(dirname "$SELF")"
+    "${g[@]}" clone -q --depth 30 --branch "$AIO_BRANCH" "$AIO_REPO" "$SELF" 2>&1
+  fi
+}
+# mods whose files in the repo differ from the installed copy (files only installed, e.g. state, are ignored)
+self_changed() {
+  local d m f
+  for d in "$SELF"/mods/aio-*/; do
+    m=$(basename "$d")
+    while IFS= read -r f; do
+      cmp -s "$d/$f" "$APP_HOME/mods/$m/$f" || { echo "$m"; break; }
+    done < <(cd "$d" && find . -type f ! -name '.DS_Store' | sed 's|^\./||')
+  done
+}
+self_state() { [ -f "$SELF_STATE" ] && jq -c . "$SELF_STATE" 2>/dev/null || echo '{}'; }
+self_write() { mkdir -p "$(dirname "$SELF_STATE")"; printf '%s\n' "$1" > "$SELF_STATE.tmp" && mv -f "$SELF_STATE.tmp" "$SELF_STATE"; }
+
+# self-status [--force]: JSON {installed, remote, available, changed[], commits[], checkedAt, error?}
+cmd_self_status() {
+  local st now checked tried installed remote changed commits err out
+  st=$(self_state); now=$(date +%s)
+  checked=$(jq -r '.checkedAt // 0' <<<"$st"); tried=$(jq -r '.triedAt // 0' <<<"$st")
+  if [ "${1:-}" != "--force" ] && [ $((now - checked)) -lt $SELF_EVERY ]; then echo "$st"; return; fi
+  if [ "${1:-}" != "--force" ] && [ $((now - tried)) -lt $SELF_RETRY ]; then echo "$st"; return; fi
+  if ! out=$(self_fetch); then
+    err=$(printf '%s' "$out" | tail -1); [ -n "$err" ] || err="fetch failed"
+    st=$(jq -c --arg e "$err" --argjson t "$now" '. + {error:$e, triedAt:$t}' <<<"$st"); self_write "$st"; echo "$st"; return
+  fi
+  remote=$(git -C "$SELF" rev-parse HEAD)
+  installed=$(jq -r '.installed // empty' <<<"$st")
+  changed=$(self_changed | jq -R . | jq -s -c .)
+  # same content as the repo: whatever was installed, it is this commit now. With no record and other content
+  # (an install older than this check, or a developer's copy ahead of GitHub) newer-or-older is unknown: no alert.
+  [ "$changed" = "[]" ] && installed="$remote"
+  if [ -n "$installed" ] && git -C "$SELF" cat-file -e "$installed^{commit}" 2>/dev/null; then
+    commits=$(git -C "$SELF" log --format='%h %s' "$installed..$remote" | head -10 | jq -R . | jq -s -c .)
+  else
+    commits=$(git -C "$SELF" log --format='%h %s' -5 | jq -R . | jq -s -c .)
+  fi
+  st=$(jq -cn --arg i "$installed" --arg r "$remote" --argjson c "$changed" --argjson l "$commits" --argjson t "$now" \
+    '{installed:$i, remote:$r, changed:$c, commits:(if $i == $r then [] else $l end),
+      available:(($c|length) > 0 and $i != "" and $i != $r), checkedAt:$t, triedAt:$t}')
+  self_write "$st"; echo "$st"
+}
+
+# self-update: copy every mod of the fetched repo into Herdr (Herdr reloads them live). Each file is
+# written to a temp name and renamed, so this very script keeps reading its old copy while it runs.
+cmd_self_update() {
+  local d m f dest remote added=() st
+  self_fetch >/dev/null || true
+  [ -d "$SELF/.git" ] || { fail_json "AIO repo not fetched"; }
+  remote=$(git -C "$SELF" rev-parse HEAD)
+  for d in "$SELF"/mods/aio-*/; do
+    m=$(basename "$d")
+    [ -d "$APP_HOME/mods/$m" ] || added+=("$m")
+    while IFS= read -r f; do
+      dest="$APP_HOME/mods/$m/$f"; mkdir -p "$(dirname "$dest")"
+      cp -p "$d/$f" "$dest.aio-new.$$" && mv -f "$dest.aio-new.$$" "$dest"
+    done < <(cd "$d" && find . -type f ! -name '.DS_Store' | sed 's|^\./||')
+  done
+  st=$(jq -cn --arg r "$remote" --argjson t "$(date +%s)" \
+    '{installed:$r, remote:$r, changed:[], commits:[], available:false, checkedAt:$t, triedAt:$t}')
+  self_write "$st"
+  printf '%s\n' "${added[@]:-}" | grep . | jq -R . | jq -s -c --argjson s "$st" '$s + {added:.}'
+}
+
 case "${1:-status}" in
   status) cmd_status ;;
+  self-status) shift; cmd_self_status "$@"; exit 0 ;;
+  self-update) cmd_self_update; exit 0 ;;
   run) shift; cmd_run "$@" ;;
   restart-codex) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); mkdir -p "$(dirname "$LOG")"; cx_restart_one "$1" "$pid" ;;
   restart) shift   # restart <terminal> [--force]: one agent now; --force does not wait for idle
@@ -317,5 +406,5 @@ case "${1:-status}" in
   stop) p=$(running_pid)   # stop a running "run" (waiting agents are left as they are)
     [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }
     rm -f "$LOCK"; log "stopped by request; agents still waiting were left as they are"; log "=== done ===" ;;
-  *) echo "usage: $0 status | run [--no-update] | restart <terminal>"; exit 2 ;;
+  *) echo "usage: $0 status | run [--no-update] | restart <terminal> | self-status [--force] | self-update"; exit 2 ;;
 esac

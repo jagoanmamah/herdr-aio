@@ -4,6 +4,8 @@
 // - As a dialog (click the card or toast, or the palette): lists the Claude sessions, and
 //   "Update & restart all" runs updater.sh in a background herdr-core terminal (it keeps running
 //   when the dialog closes). Every agent is resumed into the same session with claude --resume <id>.
+// - AIO itself: once a day the backend compares the AIO repo on GitHub with the installed mods; when a
+//   newer version is out the card lights up, a toast is posted once, and the dialog offers "Update AIO".
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -22,7 +24,7 @@ const TEXT = {
     toastUpdateBody: (i) => `Installed ${i}. Click to update and resume every session.`,
     toastStaleTitle: "Claude agents run an old version",
     toastStaleBody: (n, v) => `${n} session(s) need a restart to ${v}. Click to restart and resume.`,
-    title: "Update agents",
+    title: "Updates",
     summary: (i, l, u) => `Claude Code ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxSummary: (i, l, u) => `Codex ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxIn: (n) => `Codex in Herdr (${n}) — restarted automatically`,
@@ -30,15 +32,28 @@ const TEXT = {
     cxHow: "Codex: wait until idle → /quit → codex resume <same session>.",
     old: "old", current: "current", toastCxTitle: (v) => `Codex ${v} is available`,
     inHerdr: (n) => `Agents in Herdr (${n}) — restarted automatically`,
-    outside: (n) => `Outside Herdr (${n}) — restart by hand: /exit, then claude --resume <id>`,
-    how: "Each agent: wait until idle → /exit → claude --resume <same session>, keeping its flags. Working agents are never interrupted.",
+    outside: (n) => `Outside Herdr (${n}) — restart these yourself (hover for how)`,
+    how: "When updating, each agent first finishes what it is doing, then reopens in the same conversation. No work is lost.",
     running: "Running… working agents are waited for. You can close this dialog; it keeps going.",
     waitingFor: "Waiting for", restartNow: "Restart now", stop: "Stop waiting",
     restartNowTip: "Restarts it now. Its background tasks (a dev server, a long command) stop.",
     why: (st) => st === "shell" ? "background task running" : st === "busy" ? "working" : st === "waiting" ? "waiting for your answer" : st,
     done: "Done. Every agent is back in its session on the new version.",
     recheck: "Check again", close: "Close",
-    goUpdate: (v) => `Update to ${v} & restart all`, goRestart: (n) => `Restart ${n} agent(s)`, nothing: "Nothing to do",
+    goUpdate: (v) => `Update to ${v}`, goRestart: (n) => `Restart ${n} agent(s)`, nothing: "Nothing to do",
+    selfSummary: (i, r, u) => `AIO ${i || "?"} · latest ${r || "?"} · ${u ? "update available" : "up to date"}`,
+    selfFailed: (e) => `AIO: update check failed (${e})`,
+    selfToastTitle: "AIO update available",
+    selfToastBody: (n) => `New version of the AIO mods (${n} mod(s) changed). Click to see what changed and update.`,
+    selfGo: "Update AIO", selfUpdating: "Updating AIO…",
+    selfDone: (r) => `AIO updated to ${r}. The mods reload by themselves.`,
+    selfAdded: (m) => `New mod(s) ${m}: add them to your layout (see the README) to show them.`,
+    selfWarn: "Your own edits in these mods are overwritten.",
+    upToDate: "Up to date ✓", newAvail: (v) => `New version ${v}`, installedV: (v) => `Installed ${v}`,
+    places: (n) => ` · in ${n} places`, aioName: "AIO mods", localCopy: "local copy",
+    checkingDaily: "checked daily", selfOffline: "can't reach GitHub now", whatsNew: "What's new:",
+    agentsTitle: (n) => `Running agents (${n})`, noAgents: "No agents running.",
+    stIdle: "Ready", stBusy: "Working", stWaiting: "Needs your answer", needsRestart: "needs restart",
   },
   id: {
     checking: "cek versi…", checkFailed: "gagal cek", latest: "terbaru ✓",
@@ -48,7 +63,7 @@ const TEXT = {
     toastUpdateBody: (i) => `Terpasang ${i}. Klik untuk update & lanjutkan semua sesi.`,
     toastStaleTitle: "Agent Claude masih versi lama",
     toastStaleBody: (n, v) => `${n} sesi perlu restart ke ${v}. Klik untuk restart & lanjutkan sesi.`,
-    title: "Update agent",
+    title: "Update",
     summary: (i, l, u) => `Claude Code ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxSummary: (i, l, u) => `Codex ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxIn: (n) => `Codex di Herdr (${n}) — di-restart otomatis`,
@@ -56,15 +71,28 @@ const TEXT = {
     cxHow: "Codex: tunggu idle → /quit → codex resume <sesi yang sama>.",
     old: "lama", current: "terkini", toastCxTitle: (v) => `Codex ${v} tersedia`,
     inHerdr: (n) => `Agent di Herdr (${n}) — di-restart otomatis`,
-    outside: (n) => `Di luar Herdr (${n}) — restart manual: /exit lalu claude --resume <id>`,
-    how: "Tiap agent: tunggu idle → /exit → claude --resume <sesi yang sama>, flag-nya tetap. Agent yang sedang bekerja tidak diganggu.",
+    outside: (n) => `Di luar Herdr (${n}) — restart sendiri (arahkan kursor untuk caranya)`,
+    how: "Saat update, tiap agent menyelesaikan pekerjaannya dulu, lalu dibuka lagi di percakapan yang sama. Tidak ada pekerjaan yang hilang.",
     running: "Berjalan… agent yang sedang bekerja ditunggu sampai idle. Dialog boleh ditutup, proses tetap jalan.",
     waitingFor: "Menunggu", restartNow: "Restart sekarang", stop: "Berhenti menunggu",
     restartNowTip: "Restart sekarang juga. Tugas latar belakangnya (server dev, perintah panjang) ikut berhenti.",
     why: (st) => st === "shell" ? "ada tugas latar belakang" : st === "busy" ? "sedang bekerja" : st === "waiting" ? "menunggu jawaban Anda" : st,
     done: "Selesai. Semua agent sudah dilanjutkan dengan versi baru.",
     recheck: "Cek ulang", close: "Tutup",
-    goUpdate: (v) => `Update ke ${v} & restart semua`, goRestart: (n) => `Restart ${n} agent`, nothing: "Tidak ada yang perlu",
+    goUpdate: (v) => `Update ke ${v}`, goRestart: (n) => `Restart ${n} agent`, nothing: "Tidak ada yang perlu",
+    selfSummary: (i, r, u) => `AIO ${i || "?"} · terbaru ${r || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
+    selfFailed: (e) => `AIO: gagal cek update (${e})`,
+    selfToastTitle: "Update AIO tersedia",
+    selfToastBody: (n) => `Versi baru mod AIO (${n} mod berubah). Klik untuk lihat perubahan & update.`,
+    selfGo: "Update AIO", selfUpdating: "Meng-update AIO…",
+    selfDone: (r) => `AIO sudah di-update ke ${r}. Mod dimuat ulang otomatis.`,
+    selfAdded: (m) => `Mod baru ${m}: tambahkan ke layout Anda (lihat README) supaya tampil.`,
+    selfWarn: "Editan Anda sendiri di mod ini akan ditimpa.",
+    upToDate: "Sudah terbaru ✓", newAvail: (v) => `Versi baru ${v}`, installedV: (v) => `Terpasang ${v}`,
+    places: (n) => ` · di ${n} lokasi`, aioName: "Mod AIO", localCopy: "salinan lokal",
+    checkingDaily: "dicek tiap hari", selfOffline: "GitHub tidak terjangkau", whatsNew: "Yang baru:",
+    agentsTitle: (n) => `Agent yang berjalan (${n})`, noAgents: "Tidak ada agent yang berjalan.",
+    stIdle: "Siap", stBusy: "Sedang bekerja", stWaiting: "Menunggu jawaban Anda", needsRestart: "perlu restart",
   },
 };
 
@@ -113,6 +141,14 @@ async function loadStatus() {
   return s;
 }
 
+// AIO itself: the backend checks GitHub at most once a day (--force: now)
+async function loadSelf(force) {
+  const r = await exec(script(), force ? ["self-status", "--force"] : ["self-status"], { timeout: 90000 });
+  if (r.code !== 0) throw new Error(r.stderr || "self-status failed");
+  return JSON.parse(r.stdout);
+}
+const short = (sha) => (sha ? sha.slice(0, 7) : "");
+
 export default class ClaudeUpdate extends View {
   init(_props, cx) {
     this.status = null;
@@ -120,6 +156,8 @@ export default class ClaudeUpdate extends View {
     this.running = false;
     this.done = false;
     this.log = "";
+    this.self = null;
+    this.selfBusy = false;
     if (checking()) return;
     this.refresh(cx);
     if (this.isDialog()) cx.timer.every(3000, (cx) => this.tick(cx));
@@ -142,7 +180,8 @@ export default class ClaudeUpdate extends View {
   }
   T() { return TEXT[this.lang()]; }
 
-  refresh(cx) {
+  refresh(cx, force = false) {
+    this.refreshSelf(cx, force);
     cx.spawn(async (cx) => {
       try {
         this.status = await loadStatus();
@@ -156,6 +195,50 @@ export default class ClaudeUpdate extends View {
       }
       cx.notify();
     });
+  }
+
+  refreshSelf(cx, force) {
+    cx.spawn(async (cx) => {
+      try {
+        this.self = await loadSelf(force);
+        if (!this.isDialog()) this.maybeNotifySelf();
+      } catch (e) {
+        this.self = { ...(this.self ?? {}), error: String(e?.message ?? e) };
+      }
+      cx.notify();
+    });
+  }
+
+  maybeNotifySelf() {
+    const s = this.self, T = this.T();
+    if (!s?.available || shared("aio.selfNotified") === s.remote) return;
+    setShared("aio.selfNotified", s.remote);
+    notify({
+      title: T.selfToastTitle,
+      body: T.selfToastBody(s.changed?.length ?? 0),
+      level: "info",
+      action: { name: "mod.open", args: { name: NAME } },
+    });
+  }
+
+  // copies the new mods into Herdr; Herdr reloads them (this dialog too, so the result is kept in shared)
+  selfUpdate(cx) {
+    this.selfBusy = true;
+    cx.spawn(async (cx) => {
+      const r = await exec(script(), ["self-update"], { timeout: 120000 });
+      this.selfBusy = false;
+      try {
+        const out = JSON.parse(r.stdout);
+        if (out.error) throw new Error(out.error);
+        this.self = out;
+        setShared("aio.selfDone", { remote: out.remote, added: out.added ?? [] });
+        setShared("aio.statusAt", Date.now());
+      } catch (e) {
+        this.self = { ...(this.self ?? {}), error: String(e?.message ?? e) || r.stderr };
+      }
+      cx.notify();
+    });
+    cx.notify();
   }
 
   maybeNotify() {
@@ -231,6 +314,7 @@ export default class ClaudeUpdate extends View {
     else if (s && a.needUpdate) { dot = t.accent; title = `Claude ${s.installed} → ${s.latest}`; badge = T.updateShort; hot = true; }
     else if (s && a.cxUpdate) { dot = t.accent; title = `Codex ${a.cx.installed} → ${a.cx.latest}`; badge = T.updateShort; hot = true; }
     else if (s && a.restarts) { dot = t.working; badge = T.needRestart(a.restarts); hot = true; }
+    else if (this.self?.available) { dot = t.accent; title = `AIO ${short(this.self.installed) || "?"} → ${short(this.self.remote)}`; badge = T.updateShort; hot = true; }
     else if (s) { dot = t.done; badge = a.cx ? "✓" : T.latest; }
 
     const pill = div().flex_none().px(7).py(1).rounded(5).text_size(10.5)
@@ -243,7 +327,7 @@ export default class ClaudeUpdate extends View {
         .border_1().border_color(hot ? t.accent : t.border).bg(hot ? t.selected : t.surface)
         .cursor_pointer().hover((st) => st.bg(t.hover))
         .tooltip(this.error ?? (s ? `${title}\n${T.tooltip}` : T.tooltip))
-        .on_click(() => openOverlay({ mod: NAME, kind: "dialog", width: 620, height: 500 }))
+        .on_click(() => openOverlay({ mod: NAME, kind: "dialog", width: 620, height: 600 }))
         .child(div().flex_none().size(7).rounded(4).bg(dot))
         .child(div().flex_1().truncate().text_size(12).text_color(t.foreground).child(title))
         .child(pill));
@@ -266,20 +350,9 @@ export default class ClaudeUpdate extends View {
         .on_click(() => setShared("aio.lang", code))
         .child(code.toUpperCase());
 
-    const head = v_flex().gap(4)
-      .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(T.title))
-        .child(h_flex().gap(2).child(langBtn("en")).child(langBtn("id"))))
-      .child(div().text_size(12).text_color(this.error ? t.blocked : t.muted).child(
-        this.error ?? (!s ? T.checking : T.summary(s.installed, s.latest, a.needUpdate))))
-      .when(Boolean(a?.cx), (el) => el.child(div().text_size(12).text_color(t.muted)
-        .child(T.cxSummary(a.cx.installed, a.cx.latest, a.cxUpdate))))
-      // several codex installs (nvm + Homebrew): show each, the shell runs the first on its PATH
-      .when((a?.cx?.installs ?? []).length > 1, (el) => el
-        .child(div().text_size(11).text_color(t.dim).child(T.cxInstalls(a.cx.installs.length)))
-        .children(a.cx.installs.map((x, i) => h_flex().id(`cu-cxi-${i}`).gap(8).pl(10).text_size(11)
-          .child(div().flex_1().truncate().text_color(t.dim).tooltip(x.path).child(x.path.replace(/^\/Users\/[^/]+/, "~")))
-          .child(div().flex_none().text_color(verLt(x.version, a.cx.latest) ? t.blocked : t.done).child(x.version || "?")))));
+    const head = h_flex().flex_none().items_center()
+      .child(div().flex_1().text_size(16).font_semibold().text_color(t.foreground).child(T.title))
+      .child(h_flex().gap(2).child(langBtn("en")).child(langBtn("id")));
 
     let body;
     if (this.running || this.done) {
@@ -296,47 +369,102 @@ export default class ClaudeUpdate extends View {
             .on_click((_e, cx) => this.restartNow(cx, w.terminal)).child(T.restartNow))))
         .child(div().id("cu-log").flex_1().min_h(0).overflow_y_scrollbar().p(8).rounded(6).bg(t.background)
           .font_family("Menlo").text_size(11).text_color(t.muted).child(lines));
-    } else if (s) {
-      const row = (x, outside) => {
-        const old = verLt(x.version, a.target);
-        return h_flex().gap(10).text_size(12)
-          .child(div().w(70).text_color(t.dim).child(outside ? `pid ${x.pid}` : x.terminal))
-          .child(div().flex_1().truncate().text_color(t.foreground).child(x.name ?? x.sessionId))
-          .child(div().w(70).text_color(x.status === "idle" ? t.idle : t.working).child(x.status))
-          .child(div().w(80).text_color(old ? t.blocked : t.done).child(`${x.version}${old ? " ↻" : ""}`));
-      };
-      body = v_flex().id("cu-list").flex_1().min_h(0).overflow_y_scrollbar().gap(6)
-        .child(div().text_size(12).font_semibold().text_color(t.foreground).child(T.inHerdr(s.herdr.length)))
-        .children(s.herdr.map((x) => row(x, false)))
-        .when(s.outside.length > 0, (el) => el
-          .child(div().pt(8).text_size(12).font_semibold().text_color(t.foreground).child(T.outside(s.outside.length)))
-          .children(s.outside.map((x) => row(x, true))))
-        .when(Boolean(a.cx), (el) => el
-          .child(div().pt(8).text_size(12).font_semibold().text_color(t.foreground).child(T.cxIn(a.cx.herdr.length)))
-          .children(a.cx.herdr.map((x) => {
-            const old = a.cxUpdate || x.outdated;
-            return h_flex().gap(10).text_size(12)
-              .child(div().w(70).text_color(t.dim).child(x.terminal))
-              .child(div().flex_1().truncate().text_color(t.foreground).child(x.sessionId ?? "codex"))
-              .child(div().w(70).text_color(x.status === "idle" ? t.idle : t.working).child(x.status))
-              .child(div().w(80).text_color(old ? t.blocked : t.done).child(old ? `${T.old} ↻` : T.current));
-          })))
-        .child(div().pt(8).text_size(11).text_color(t.dim).child(T.how))
-        .when(Boolean(a.cx), (el) => el.child(div().text_size(11).text_color(t.dim).child(T.cxHow)));
     } else {
-      body = div().flex_1();
+      body = v_flex().id("cu-list").flex_1().min_h(0).overflow_y_scrollbar().gap(14)
+        .child(this.renderProducts(t, T, s, a))
+        .when(Boolean(s), (el) => el.child(this.renderAgents(t, T, s, a)))
+        .child(div().text_size(11).text_color(t.dim).child(T.how));
     }
 
-    const label = !a?.action ? T.nothing : a.needUpdate ? T.goUpdate(`Claude ${s.latest}`) : a.cxUpdate ? T.goUpdate(`Codex ${a.cx.latest}`) : T.goRestart(a.restarts);
-    return v_flex().id("cu-dialog").size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13)
+    const label = !a?.action ? "" : a.needUpdate ? T.goUpdate(`Claude Code ${s.latest}`) : a.cxUpdate ? T.goUpdate(`Codex ${a.cx.latest}`) : T.goRestart(a.restarts);
+    return v_flex().id("cu-dialog").size_full().min_h(0).p(18).gap(14).rounded(8).bg(t.popover).text_size(13)
       .child(head)
       .child(body)
-      .child(h_flex().justify_end().gap(8).text_size(12)
-        .child(btn("cu-refresh", T.recheck, false, (_e, cx) => this.refresh(cx), !this.running))
+      .child(h_flex().flex_none().justify_end().gap(8).text_size(12)
+        .child(btn("cu-refresh", T.recheck, false, (_e, cx) => this.refresh(cx, true), !this.running))
         .when(this.running, (el) => el.child(btn("cu-stop", T.stop, false, (_e, cx) => this.stopRun(cx))))
         .child(btn("cu-close", T.close, false, () => closeOverlay(props().overlay)))
-        .when(!this.running && !this.done, (el) =>
-          el.child(btn("cu-go", label, true, (_e, cx) => this.start(cx), Boolean(a?.action)))));
+        .when(!this.running && !this.done && Boolean(a?.action), (el) =>
+          el.child(btn("cu-go", label, true, (_e, cx) => this.start(cx)))));
+  }
+
+  // one card per thing AIO keeps up to date: name + installed version on the left, a plain status on the right
+  productRow(t, id, name, sub, status, tone, action) {
+    const color = tone === "new" ? t.accent : tone === "bad" ? t.blocked : tone === "ok" ? t.done : t.muted;
+    return h_flex().id(id).w_full().px(12).py(8).gap(10).items_center().rounded(8).border_1()
+      .border_color(tone === "new" ? t.accent : t.border).bg(tone === "new" ? t.selected : t.surface)
+      .child(div().flex_none().size(8).rounded(4).bg(color))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(name))
+        .child(div().text_size(11).truncate().text_color(t.dim).child(sub)))
+      .child(div().flex_none().text_size(12).text_color(color).when(tone === "new", (el) => el.font_semibold()).child(status))
+      .when(Boolean(action), (el) => el.child(action));
+  }
+
+  renderProducts(t, T, s, a) {
+    const rows = v_flex().gap(6);
+    if (!s && !this.error) return rows.child(div().text_size(12).text_color(t.muted).child(T.checking));
+    if (this.error) rows.child(this.productRow(t, "cu-p-claude", "Claude Code", this.error, T.checkFailed, "bad"));
+    else rows.child(this.productRow(t, "cu-p-claude", "Claude Code", T.installedV(s.installed),
+      a.needUpdate ? T.newAvail(s.latest) : T.upToDate, a.needUpdate ? "new" : "ok"));
+    if (a?.cx) {
+      const n = (a.cx.installs ?? []).length;
+      rows.child(this.productRow(t, "cu-p-codex", "Codex", T.installedV(a.cx.installed) + (n > 1 ? T.places(n) : ""),
+        a.cxUpdate ? T.newAvail(a.cx.latest) : T.upToDate, a.cxUpdate ? "new" : "ok")
+        .when(n > 1, (el) => el.tooltip(a.cx.installs.map((x) => `${x.path}  ${x.version}`).join("\n"))));
+    }
+    return rows.child(this.renderSelf(t, T));
+  }
+
+  renderAgents(t, T, s, a) {
+    const stLabel = (st) => ({ idle: T.stIdle, busy: T.stBusy, waiting: T.stWaiting, done: T.stIdle }[st] ?? st);
+    const stColor = (st) => (st === "busy" ? t.working : st === "waiting" ? t.blocked : t.idle);
+    const row = (id, name, st, old, tip) => h_flex().id(id).gap(10).items_center().px(4).py(3).text_size(12).tooltip(tip)
+      .child(div().flex_none().size(6).rounded(3).bg(stColor(st)))
+      .child(div().flex_1().truncate().text_color(t.foreground).child(name))
+      .when(old, (el) => el.child(div().flex_none().px(6).rounded(4).text_size(10.5).bg(t.raised).text_color(t.blocked).child(T.needsRestart)))
+      .child(div().flex_none().w(110).text_color(stColor(st)).child(stLabel(st)));
+    const claude = s.herdr.map((x) => row(`cu-a-${x.terminal}`, x.name ?? "Claude", x.status, verLt(x.version, a.target),
+      `${x.terminal} · Claude ${x.version}`));
+    const codex = (a.cx?.herdr ?? []).map((x) => row(`cu-x-${x.terminal}`, "Codex", x.status,
+      a.cxUpdate || x.outdated, `${x.terminal} · Codex`));
+    const all = [...claude, ...codex];
+    return v_flex().gap(4)
+      .child(div().text_size(12).font_semibold().text_color(t.foreground).child(T.agentsTitle(all.length)))
+      .when(all.length === 0, (el) => el.child(div().pl(4).text_size(12).text_color(t.dim).child(T.noAgents)))
+      .children(all)
+      .when(s.outside.length > 0, (el) => el
+        .child(div().pt(8).text_size(12).font_semibold().text_color(t.foreground).child(T.outside(s.outside.length)))
+        .children(s.outside.map((x) => row(`cu-o-${x.pid}`, x.name ?? x.sessionId, x.status, verLt(x.version, a.target),
+          `pid ${x.pid} · Claude ${x.version}\n/exit, then claude --resume ${x.sessionId}`))));
+  }
+
+  // ---------- AIO itself (in the dialog) ----------
+  renderSelf(t, T) {
+    const s = this.self;
+    const done = shared("aio.selfDone");
+    const justDone = done && s && done.remote === s.installed && !s.available;
+    const ver = s?.installed ? short(s.installed) : T.localCopy;
+    let row;
+    if (!s) row = this.productRow(t, "cu-p-aio", T.aioName, T.checkingDaily, T.checking, "");
+    else if (s.error && !s.remote) row = this.productRow(t, "cu-p-aio", T.aioName, s.error, T.checkFailed, "bad");
+    else {
+      const go = s.available ? h_flex().id("cu-self-go").h(26).px(10).items_center().rounded(6).text_size(11)
+        .bg(t.solid).text_color(t.solid_foreground).tooltip(T.selfWarn)
+        .when(this.selfBusy, (b) => b.opacity(0.5))
+        .when(!this.selfBusy, (b) => b.cursor_pointer().hover((st) => st.opacity(0.88)).on_click((_e, cx) => this.selfUpdate(cx)))
+        .child(this.selfBusy ? T.selfUpdating : T.selfGo) : null;
+      row = this.productRow(t, "cu-p-aio", T.aioName, `${T.installedV(ver)} · ${s.error ? T.selfOffline : T.checkingDaily}`,
+        s.available ? T.newAvail(short(s.remote)) : T.upToDate, s.available ? "new" : "ok", go);
+    }
+    return v_flex().gap(3).child(row)
+      .when(Boolean(s?.available) && (s.commits ?? []).length > 0, (el) => el
+        .child(div().pl(12).pt(2).text_size(11).text_color(t.muted).child(T.whatsNew))
+        .children(s.commits.map((c, i) => div().id(`cu-self-c-${i}`).pl(12).text_size(11).truncate().text_color(t.dim)
+          .child(`• ${c.replace(/^[0-9a-f]{7,} /, "")}`))))
+      .when(Boolean(justDone), (el) => el
+        .child(div().pl(12).text_size(11).text_color(t.done).child(T.selfDone(short(done.remote))))
+        .when((done.added ?? []).length > 0, (e2) => e2.child(div().pl(12).text_size(11).text_color(t.working).child(T.selfAdded(done.added.join(", "))))));
   }
 
   render(cx) {

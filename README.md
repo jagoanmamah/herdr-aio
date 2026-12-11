@@ -122,6 +122,11 @@ so rename them there.
   quiet for 60 s.
 - `CLAUDE_UPDATE_CHANNEL=stable` compares with the npm `stable` tag instead of `latest`.
 - Log: `~/.config/herdr-app/data/aio-update.log`.
+- **AIO update check**: once a day it also checks this repository on GitHub. When a newer AIO is out, the card
+  shows `AIO <old> → <new>`, a toast is posted once, and the dialog lists the new commits with an **Update AIO**
+  button (copies the new mods into Herdr, which reloads them live; your own edits in these mods are overwritten).
+  "Check again" in the dialog checks right away. Local edits on an up-to-date install never count as an update.
+  `AIO_REPO` / `AIO_BRANCH` point it at a fork. State: `~/.config/herdr-app/data/aio-self.json`.
 
 ## aio-usage — Usage tab
 
@@ -182,6 +187,9 @@ Agents of different accounts run at the same time, each on its own plan limits.
 
 ## Updating AIO
 
+From AIO itself: when the `aio-update` card shows `AIO … → …` (checked once a day), click it and choose
+**Update AIO**. By hand:
+
 ```sh
 cd herdr-aio && git pull
 for m in aio-update aio-usage aio-repos aio-accounts aio-clipboard aio-tabs; do cp -R "mods/$m/." ~/.config/herdr-app/mods/$m/; done
@@ -197,6 +205,7 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 | `~/.config/herdr-app/data/aio-repos.json` | watched folders, hidden repos, scan depth |
 | `~/.config/herdr-app/data/aio-accounts.json` | Claude accounts, default account, "reuse settings" |
 | `~/.config/herdr-app/data/aio-update.log` | log of the last update run |
+| `~/.config/herdr-app/data/aio-self.json`, `aio-self/` | AIO update check: last result and a private clone of this repo |
 | `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost); untouched for 14 days ⇒ removed |
 | `~/.claude-accounts/<name>/` | the folder of each extra Claude account |
 
