@@ -116,6 +116,7 @@ so rename them there.
   wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
   `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (or `--last` in the same folder).
   Working agents are never interrupted. It runs in the background; the dialog can be closed.
+- An agent with unsent text in its input box is waited for; send or clear the text, or press **Restart now** (drops it).
 - Agents of another Claude account are resumed with the same `CLAUDE_CONFIG_DIR`.
 - Agents outside Herdr are listed for a manual restart.
 - Herdr reports no busy/idle state for Codex, so a Codex agent counts as idle once its session file has been

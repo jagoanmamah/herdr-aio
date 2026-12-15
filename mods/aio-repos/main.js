@@ -32,7 +32,7 @@ function onScreen(mod) {
 const TEXT = {
   en: {
     title: "Repositories", pullAll: "Pull all", pulling: "Pulling…", fetching: "Fetching…", addFolder: "+ Folder",
-    all: "All", attention: "Needs attention", none: "No git repositories found in the watched folders.",
+    all: "All", attention: "Needs attention", badFile: "data/aio-repos.json can't be read. Repair or delete it and restart Herdr; until then nothing is saved.", none: "No git repositories found in the watched folders.",
     watched: "Watched folders", fromSpaces: "automatic", remove: "remove", hidden: (n) => `Hidden (${n})`,
     show: "show", hide: "Hide from the list", fetched: (m) => m == null ? "not fetched yet" : m < 1 ? "fetched just now" : `fetched ${m} min ago`,
     summary: (c) => `${c.repos} repos · ${c.dirty} changed · ${c.behind} behind`,
@@ -48,7 +48,7 @@ const TEXT = {
   },
   id: {
     title: "Repositori", pullAll: "Pull semua", pulling: "Menarik…", fetching: "Mengecek remote…", addFolder: "+ Folder",
-    all: "Semua", attention: "Perlu perhatian", none: "Tidak ada repo git di folder yang dipantau.",
+    all: "Semua", attention: "Perlu perhatian", badFile: "data/aio-repos.json tidak bisa dibaca. Perbaiki atau hapus lalu buka ulang Herdr; sebelum itu tidak ada yang disimpan.", none: "Tidak ada repo git di folder yang dipantau.",
     watched: "Folder dipantau", fromSpaces: "otomatis", remove: "hapus", hidden: (n) => `Disembunyikan (${n})`,
     show: "tampilkan", hide: "Sembunyikan dari daftar", fetched: (m) => m == null ? "belum dicek ke remote" : m < 1 ? "dicek ke remote barusan" : `dicek ke remote ${m} menit lalu`,
     summary: (c) => `${c.repos} repo · ${c.dirty} berubah · ${c.behind} tertinggal`,
@@ -91,7 +91,7 @@ export default class RepoBoard extends View {
       try {
         this.settingsText = await readTextFile(settingsPath());
         this.settings = this.settingsText ? JSON.parse(this.settingsText) : null;
-      } catch (_e) { this.settings = null; }
+      } catch (_e) { this.settings = null; this.broken = true; }   // never save over settings we could not read
       this.group = this.settings?.group ?? "all";
       this.filter = this.settings?.filter ?? "all";
       this.scan(cx, true);
@@ -156,6 +156,7 @@ export default class RepoBoard extends View {
   }
 
   async save(cx, patch) {
+    if (this.broken) return;   // the banner says why
     const next = { ...(this.settings ?? {}), roots: this.settings?.roots ?? [], hidden: this.hidden(), depth: this.settings?.depth ?? 5, ...patch };
     const text = JSON.stringify(next, null, 2) + "\n";
     try {
@@ -415,6 +416,7 @@ export default class RepoBoard extends View {
         .child(div().id("rb-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .tooltip(`git fetch · ${T.fetched(mins)}`).on_click((_e, cx) => this.fetch(cx, true)).child("↻")))
       .child(v_flex().id("rb-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(6)
+        .when(Boolean(this.broken), (el) => el.child(div().text_size(11.5).text_color(RED).child(T.badFile)))
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
         .child(h_flex().px(2).gap(4).items_center()
           .child(tab("all", T.all)).child(tab("attention", `${T.attention} (${inGroup.filter(needsAttention).length})`)))

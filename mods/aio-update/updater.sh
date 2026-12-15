@@ -5,7 +5,8 @@
 #                                  inside Herdr (restartable) and outside Herdr (manual).
 #   updater.sh run [--no-update]   `claude update` when a newer version exists, then restart every
 #                                  outdated Claude session in Herdr and resume the SAME session
-#                                  (claude --resume <id>). Busy agents are waited for, never interrupted.
+#                                  (claude --resume <id>). Busy agents, and agents with unsent text in their input
+#                                  box, are waited for, never interrupted.
 #   updater.sh restart <terminal>  Restart + resume one Herdr terminal (for testing).
 #   updater.sh self-status [--force]  JSON: is a newer AIO (these mods) on GitHub? Checks once a day.
 #   updater.sh self-update         Install the newer AIO mods (Herdr reloads them live).
@@ -179,6 +180,16 @@ resume_cmd() {   # info-json sid
   jq -r --arg sid "$2" --argjson flags "$flags" -f "$HERE/resume-args.jq" <<<"$1"
 }
 
+is_live() { [ "$("$HC" get "$1" --json 2>/dev/null | jq -r .state)" = live ]; }
+box_text() { "$HC" read "$1" 2>/dev/null | jq -R -s -r -f "$HERE/input-box.jq" 2>/dev/null; }
+# Is there unsent text in the input box? "/exit" would be glued to it and sent to the agent. Claude also shows grey
+# suggestions there, which look the same on screen: those vanish when a letter is typed, so type one and take it back.
+has_draft() {   # terminal
+  local after; [ -n "$(box_text "$1")" ] || return 1
+  "$HC" keys "$1" x >/dev/null 2>&1; sleep 0.5; after=$(box_text "$1"); "$HC" keys "$1" backspace >/dev/null 2>&1
+  [ "$after" != "x" ]
+}
+
 restart_one() {   # terminal pid
   local t=$1 pid=$2 f sid cwd st argv0 space tab info hs cmd
   # one restart per terminal at a time ("Restart now" and the waiting run must not both type the resume)
@@ -211,6 +222,11 @@ restart_one() {   # terminal pid
   hs=$(jq -r '.status.state // empty' <<<"$info")
   case "$hs" in idle|done) ;; *) [ -z "${FORCE:-}" ] && { log "[$t] herdr status '$hs', retry later"; return 1; } ;; esac
 
+  if has_draft "$t"; then
+    [ -n "${FORCE:-}" ] || { waiting "$t" "unsent text"; return 1; }
+    sleep 0.5; log "[$t] unsent text in the input box is dropped: $(box_text "$t" | cut -c1-200)"
+    "$HC" keys "$t" ctrl+c >/dev/null 2>&1; sleep 1   # once: clears the box
+  fi
   log "[$t] /exit (session $sid)"
   "$HC" send "$t" "/exit" >/dev/null 2>&1 || { log "[$t] could not send /exit, retry later"; return 1; }
   for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
@@ -220,15 +236,15 @@ restart_one() {   # terminal pid
   fi
   if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: claude did not exit"; return 1; fi
 
-  if [[ "$argv0" =~ (^|/)claude$ ]]; then
-    # claude ran without a shell: its pane closed with it, so open a new one in the same tab
+  sleep 1
+  if [[ "$argv0" =~ (^|/)claude$ ]] || ! is_live "$t"; then
+    # no shell is left (claude ran without one, or in a pane reopened here before): new pane in the same tab
     "$HC" run --bg --keep --no-parent --cwd "$cwd" \
       ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} \
       -- bash -lc "$cmd" >/dev/null
     log "[$t] reopened in a new pane: $cmd"
   else
-    sleep 1
-    "$HC" send "$t" "cd $(printf %q "$cwd") && $cmd" >/dev/null
+    "$HC" send "$t" "cd $(printf %q "$cwd") && $cmd" >/dev/null 2>&1 || { log "[$t] FAILED: could not type the resume command: $cmd"; return 0; }
     log "[$t] OK: $cmd"
   fi
 }
@@ -252,12 +268,12 @@ cx_restart_one() {   # terminal pid
     for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   fi
   if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: codex did not exit"; return 1; fi
-  if [[ "$argv0" =~ (^|/)codex(\.js)?$ ]]; then
+  sleep 1
+  if [[ "$argv0" =~ (^|/)codex(\.js)?$ ]] || ! is_live "$t"; then
     "$HC" run --bg --keep --no-parent ${cwd:+--cwd "$cwd"} \
       ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} -- bash -lc "$cmd" >/dev/null
     log "[$t] reopened in a new pane: $cmd"
   else
-    sleep 1
     "$HC" send "$t" "${cwd:+cd $(printf %q "$cwd") && }$cmd" >/dev/null
     log "[$t] OK: $cmd"
   fi

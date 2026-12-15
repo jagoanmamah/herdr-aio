@@ -31,6 +31,15 @@ is "--resume=id dropped" "'claude' '--resume' 'S'" "$(resume claude --resume=old
 is "unknown flag keeps its value" "'claude' '--new' 'v' '--resume' 'S'" "$(resume claude --new v)"
 is "no help text" "'claude' '--model' 'opus' '--resume' 'S'" "$(F='{}' resume claude --model opus 'fix it')"
 
+# --- aio-update: unsent text in the input box ---
+RULE='────────────────────────────'; box() { printf '%s\n' "$RULE" 'old output' "$RULE" "$@" "$RULE" '  ctx 1%' | jq -R -s -r -f aio-update/input-box.jq; }
+is "empty box" "" "$(box '❯ ')"
+is "empty box, hard space" "" "$(box $'❯\xc2\xa0')"
+is "draft" "fix it" "$(box '❯ fix it')"
+is "draft on two lines" "one   two" "$(box '❯ one' '  two')"
+is "shell mode counts as text" "! ls" "$(box '! ls')"
+is "no box on screen" "" "$(echo 'hello' | jq -R -s -r -f aio-update/input-box.jq)"
+
 # --- aio-usage: plan limits ---
 snap() { jq -c --argjson prev "$2" --arg e "$3" --argjson now 200 -f aio-usage/snapshot.jq <<<"$1" | jq -c '[.limits_at, .account_email]'; }
 I='{"cost":{"total_api_duration_ms":5},"rate_limits":{"five_hour":{"used_percentage":9,"resets_at":99},"seven_day":{"used_percentage":1,"resets_at":999}}}'

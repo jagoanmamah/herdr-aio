@@ -80,6 +80,10 @@ clipboard* only; its list lives in Herdr's persisted shared state).
 - Herdr reports no status for Codex; use the rollout-file heuristic.
 - Herdr runs with a GUI `PATH`: look for `codex` in nvm / volta / fnm / bun folders too.
 - `--continue` is not used: agents sharing a folder would all reopen the same latest session.
+- After the exit, check whether the terminal is still live: a pane reopened by an earlier update (`bash -lc`) closes with
+  the agent, so it needs a new pane again.
+- Unsent text in the input box would be glued to `/exit` and sent: such an agent is waited for ("unsent text"), and only
+  *Restart now* drops it. Grey suggestions look the same on screen; they vanish when a letter is typed (`has_draft`).
 - Resume flags: `claude --help` says which flags take values (`claude-flags.jq`), so the first prompt can be told apart
   and dropped, with `--session-id`, `--fork-session` and the like (`resume-args.jq`). Else it would be sent twice.
 - A session must be resumed with the account (`CLAUDE_CONFIG_DIR`) it was made in; its transcript lives there.
