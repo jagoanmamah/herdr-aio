@@ -1,0 +1,17 @@
+import { planTab } from "./tab-names.mjs";
+let bad = 0;
+const is = (what, want, got) => { const ok = want === got; if (!ok) bad++; console.log(ok ? `ok   ${what}` : `FAIL ${what}\n  want: ${want}\n  got:  ${got}`); };
+const accounts = new Set(["main", "work"]);
+const plan = (o) => planTab({ title: "✳ Fix login", program: "claude", terminal: "t1", accounts, adopt: false, ...o });
+const first = plan({ name: "claude · work" });
+is("new tab gets the topic", "Fix login · work", first.want);
+is("login tab too", "Fix login · work", plan({ name: "login · work" })?.want);
+is("our name follows a new topic", "Other · work", plan({ name: first.want, title: "Other", rec: first.rec })?.want);
+is("rename not applied yet", "Fix login · work", plan({ name: "claude · work", rec: first.rec })?.want);
+is("unchanged record is reused", true, plan({ name: first.want, rec: first.rec }).rec === first.rec);
+is("a typed name stays", null, plan({ name: "My notes · work", rec: first.rec }));
+is("a typed name without a record stays", null, plan({ name: "My notes · work" }));
+is("first run adopts", "Fix login · work", plan({ name: "Old topic · work", adopt: true })?.want);
+is("first run: unknown account stays", null, plan({ name: "a · b", adopt: true }));
+is("path as title", "claude · work", plan({ name: "claude · work", title: "~/projects" })?.want);
+process.exit(bad ? 1 : 0);

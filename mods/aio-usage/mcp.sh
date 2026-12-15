@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # MCP servers as Claude Code sees them in a folder, with their health (claude mcp list).
-#   mcp.sh <folder>...  -> {"folders":[{"folder", "servers":[{"name","kind","state","detail"}]}], "checked_at"}
+#   mcp.sh [--config <account dir>] <folder>...  -> {"folders":[{"folder", "servers":[{"name","kind","state","detail"}]}], "checked_at"}
 # kind: connector (claude.ai) | remote (HTTP/SSE) | local (stdio)
 # state: connected | auth (needs authentication) | disabled | failed | unknown
 # Only names are reported, never commands or URLs (they can carry paths or tokens).
 set -uo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+# which account: its CLAUDE_CONFIG_DIR, or none for ~/.claude (also when Herdr itself was started with one)
+unset CLAUDE_CONFIG_DIR
+if [ "${1:-}" = "--config" ]; then export CLAUDE_CONFIG_DIR="$2"; shift 2; fi
 command -v jq >/dev/null || { echo '{"error":"jq is not installed"}'; exit 0; }
 CLAUDE="$(command -v claude || echo "$HOME/.local/bin/claude")"
 

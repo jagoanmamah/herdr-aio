@@ -8,6 +8,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui
 import { run, theme, shared, setShared, checking, focused } from "herdr";
 
 const MAX_LEN = 20000;
+const CONFIRM_MS = 6000;
 
 const TEXT = {
   en: {
@@ -108,7 +109,12 @@ export default class AioClipboard extends View {
     this.setItems(this.items().filter((x) => x.text !== item.text)); cx.notify();
   }
   clear(cx) {
-    if (!this.confirmClear) { this.confirmClear = true; cx.notify(); return; }
+    if (!this.confirmClear) {
+      this.confirmClear = true;
+      const at = this.confirmAt = Date.now();   // a click much later must not clear
+      cx.timer.after(CONFIRM_MS, (cx) => { if (this.confirmAt === at) { this.confirmClear = false; cx.notify(); } });
+      cx.notify(); return;
+    }
     this.confirmClear = false;
     this.setItems(this.items().filter((x) => x.pinned)); cx.notify();
   }

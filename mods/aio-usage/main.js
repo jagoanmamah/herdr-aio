@@ -107,8 +107,8 @@ export default class ClaudeUsage extends View {
   init(_props, cx) {
     this.data = null;
     this.error = null;
-    this.mcp = null;
-    this.plugins = null;
+    this.mcp = { data: {}, at: {}, loading: null };       // data, at: per "account|folder"
+    this.plugins = { data: {}, at: {}, loading: null };
     this.plOpen = { installed: true, builtin: false };
     this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
     if (checking()) return;
@@ -116,11 +116,12 @@ export default class ClaudeUsage extends View {
     // a short tick that only works while the Usage tab is on screen: opening it catches up within 3 s
     this.tickAt = Date.now();
     cx.timer.every(3000, (cx) => {
-      if (window()?.visible === false || !onScreen(NAME) || Date.now() - this.tickAt < REFRESH_EVERY) return;
+      if (window()?.visible === false || !onScreen(NAME)) return;
+      this.refreshMcp(cx);       // both only run when due, or when you move to an agent not checked yet
+      this.refreshPlugins(cx);
+      if (Date.now() - this.tickAt < REFRESH_EVERY) return;
       this.tickAt = Date.now();
       this.refresh(cx);
-      if (!this.mcp || Date.now() - this.mcp.checked_at * 1000 > MCP_EVERY) this.refreshMcp(cx);
-      if (!this.plugins || Date.now() - this.plugins.checked_at * 1000 > PLUGINS_EVERY) this.refreshPlugins(cx);
     });
   }
 
@@ -137,46 +138,48 @@ export default class ClaudeUsage extends View {
         this.data = d; this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       this.loading = false;
-      if (!this.mcp && this.data) this.refreshMcp(cx);
-      if (!this.plugins && this.data) this.refreshPlugins(cx);   // first MCP check as soon as folders are known
       cx.notify();
     });
   }
 
-  // MCP health per folder of the running Claude sessions (claude mcp list, ~8 s, so every 5 min)
-  refreshMcp(cx) {
-    const folders = [...new Set((this.data?.sessions ?? []).map((s) => s.cwd).filter(Boolean))];
-    if (this.mcpLoading || folders.length === 0) return;
-    this.mcpLoading = true;
+  // The Claude session the MCP and plugin cards are about: the agent you're looking at, else the last one you
+  // looked at, else the first. Both depend on the account and the folder, so results are kept per pair.
+  shownSession() {
+    const sessions = (this.data?.sessions ?? []).filter((s) => s.cwd);
+    const addr = agents().find((a) => a.focused)?.address;
+    const s = sessions.find((x) => x.terminal && x.terminal === addr)
+      ?? sessions.find((x) => x.sessionId === this.shownId) ?? sessions[0] ?? null;
+    if (s) this.shownId = s.sessionId;
+    return s;
+  }
+  keyOf(s) { return s ? `${s.account}|${s.cwd}` : null; }
+  whereOf(s) {
+    const label = (this.data?.accounts ?? []).find((x) => x.name === s.account)?.label ?? s.account;
+    return `${label} · ${s.cwd.split("/").pop()}`;
+  }
+
+  // run one of the two checks for the shown session when its last result (or failed try) is older than `every`
+  check(cx, slot, file, every, timeout, force) {
+    const s = this.shownSession(), key = this.keyOf(s), st = this[slot];
+    if (!s || st.loading || (!force && Date.now() - (st.at[key] ?? 0) < every)) return;
+    st.loading = key;
+    st.at[key] = Date.now();
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(mcpScript(), folders, { timeout: 120000 });
+        const r = await exec(file, [...(s.configDir ? ["--config", s.configDir] : []), s.cwd], { timeout });
         const d = JSON.parse(r.stdout);
-        if (!d.error) this.mcp = d;
+        if (!d.error) st.data[key] = d;
       } catch (_e) { /* keep the last result */ }
-      this.mcpLoading = false;
+      st.loading = null;
       cx.notify();
     });
   }
-
-  refreshPlugins(cx) {
-    if (this.plLoading) return;
-    this.plLoading = true;
-    const folder = (this.data?.sessions ?? []).map((s) => s.cwd).find(Boolean) ?? "";
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec(pluginScript(), folder ? [folder] : [], { timeout: 30000 });
-        const d = JSON.parse(r.stdout);
-        if (!d.error) this.plugins = d;
-      } catch (_e) { /* keep the last result */ }
-      this.plLoading = false;
-      cx.notify();
-    });
-  }
+  refreshMcp(cx, force) { this.check(cx, "mcp", mcpScript(), MCP_EVERY, 120000, force); }   // claude mcp list, ~8 s
+  refreshPlugins(cx) { this.check(cx, "plugins", pluginScript(), PLUGINS_EVERY, 30000); }
 
   pluginsCard(t) {
-    const T = this.T(), list = this.plugins?.plugins;
+    const T = this.T(), s = this.shownSession(), list = this.plugins.data[this.keyOf(s)]?.plugins;
     const card = v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(T.plugins.toUpperCase()))
@@ -203,21 +206,20 @@ export default class ClaudeUsage extends View {
   }
 
   mcpCard(t) {
-    const T = this.T(), m = this.mcp;
+    const T = this.T(), s = this.shownSession(), m = this.mcp.data[this.keyOf(s)];
     const head = h_flex().items_center().gap(6)
       .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(T.mcp.toUpperCase()))
       .child(div().id("cu-mcp-reload").text_size(11).text_color(t.dim).cursor_pointer()
-        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshMcp(cx))
-        .child(this.mcpLoading ? T.mcpChecking : "↻"));
+        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshMcp(cx, true))
+        .child(this.mcp.loading ? T.mcpChecking : "↻"));
     const card = v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border).child(head);
     if (!m) return card.child(div().text_size(11.5).text_color(t.dim).child(T.mcpChecking));
 
-    const many = m.folders.length > 1;
     for (const f of m.folders) {
       const active = f.servers.filter((x) => x.state === "connected").length;
-      card.child(h_flex().text_size(11.5)
-        .child(div().flex_1().truncate().text_color(t.foreground).child(many ? f.folder.split("/").pop() : T.mcpActive(active, f.servers.length)))
-        .when(many, (el) => el.child(div().text_color(t.muted).child(T.mcpActive(active, f.servers.length)))));
+      card.child(h_flex().gap(6).text_size(11.5)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(f.folder).child(this.whereOf(s)))
+        .child(div().flex_none().text_color(t.muted).child(T.mcpActive(active, f.servers.length))));
       for (const state of ["connected", "failed", "auth", "disabled", "unknown"]) {
         const list = f.servers.filter((x) => x.state === state);
         if (!list.length) continue;

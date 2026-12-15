@@ -80,6 +80,8 @@ clipboard* only; its list lives in Herdr's persisted shared state).
 - Herdr reports no status for Codex; use the rollout-file heuristic.
 - Herdr runs with a GUI `PATH`: look for `codex` in nvm / volta / fnm / bun folders too.
 - `--continue` is not used: agents sharing a folder would all reopen the same latest session.
+- Resume flags: `claude --help` says which flags take values (`claude-flags.jq`), so the first prompt can be told apart
+  and dropped, with `--session-id`, `--fork-session` and the like (`resume-args.jq`). Else it would be sent twice.
 - A session must be resumed with the account (`CLAUDE_CONFIG_DIR`) it was made in; its transcript lives there.
 - `~/.claude/sessions/*.json` and Codex rollout files are internal formats and may change.
 
@@ -100,12 +102,13 @@ Header "Agent usage" with ↻. Then:
 - **Active sessions (n)** and **Outside Herdr (n)**: a card per agent: status dot, tab or session name, model
   (`opus 5.5`), space or folder (`· <account>` when not default), a context bar `42% · 318k / 1M`, then
   `11M tok · $6.84 · 1 sub-agent`. Codex cards carry a `CODEX` tag and `cost n/a`. Click ⇒ `pane.focus`.
-- **MCP servers** card: per folder, groups Active / Failed / Needs login / Disabled (collapsible; active and
+- **MCP servers** card: `<account> · <folder>` of the focused Claude agent (else the last one focused), groups Active / Failed / Needs login / Disabled (collapsible; active and
   failed open), kind (`claude.ai`, `remote`, `local`), "checked N min ago".
 - **Plugins** card: Installed (open) and Built-in (folded), green dot when enabled, version or 🔒.
 
 ### How it behaves
 - `usage.sh` every 15 s while the window is visible and the Usage tab is on screen; MCP (`mcp.sh`, ~8 s) every 5 min; plugins every minute.
+  Both run with the agent's `CLAUDE_CONFIG_DIR` (`--config <dir>`), only for the focused agent; results are kept per account + folder.
 - Per Claude session: transcript `<account dir>/projects/*/<id>.jsonl` plus `subagents/*.jsonl`, deduplicated
   by message id, tokens per model; context = last main-thread usage. The statusLine snapshot
   (`<account dir>/statusline-cache/<id>.json`, written by `statusline.sh`) wins for context %, window and cost.
@@ -159,7 +162,7 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 - A 3 s tick does the work only while the Repo tab is on screen (`onScreen`: no hidden node and every stack on the
   way shows it; Herdr keeps hidden stack children running). Local status every 30 s; on load: status first, then `fetch`; fetch again every 15 min or on ↻; rescan every 10 min.
 - `fetch`: 4 in parallel, 60 s timeout, `GIT_TERMINAL_PROMPT=0`, ssh `BatchMode`; failures shown per repo.
-- **Pull all**: fetch, then `git merge --ff-only @{upstream}` (no second network round) on each repo that is clean,
+- **Pull all** (`repos.sh sync`; a repo whose fetch failed counts as failed, not up to date): fetch, then `git merge --ff-only @{upstream}` (no second network round) on each repo that is clean,
   has an upstream and no rebase/merge.
 - Click a repo ⇒ `pane.focus` a live non-agent terminal whose cwd is the repo, else `tab.new {folder, name}`.
 - Pull all needs a second click within 6 s; it and ↻ act on the group filter shown; a click while another job
@@ -169,6 +172,7 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 ### Watch out
 - Don't count repos without a status yet as "needs attention".
 - Never merge, rebase, stash or reset.
+- `GIT_OPTIONAL_LOCKS=0`: the 30 s status must not take `index.lock` while an agent commits.
 
 ### Done when
 - `repos.sh status <repo>` prints branch, ahead/behind, dirty, untracked, state; the tab lists every repo.
@@ -196,8 +200,10 @@ Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr ter
   person types `/login`. Share: copy `settings.json`, write `.claude.json` with only `mcpServers`, symlink
   `CLAUDE.md`, `RTK.md`, `skills`, `agents`, `commands`, `plugins`, `output-styles`. Never copy login or history.
 - `+ Agent` ⇒ `tab.new` in the focused folder with that account (`claude` for default).
-- Every 3 s agent tabs named `claude · X` or `<anything> · <known account>` are renamed (`tab.rename`) to
-  `<terminal title> · <account>`, at most 60 characters of title; generic titles and paths give `claude · <account>`.
+- Every 3 s its agent tabs are renamed (`tab.rename`) to `<terminal title> · <account>`, at most 60 characters of
+  title; generic titles and paths give `claude · <account>` (`tab-names.js`). Its tabs: named `claude · X` or
+  `login · <account>`, or still carrying a name it gave (shared value `aio.tabs`). A typed name is never changed.
+- *Remove* needs a second click within 6 s (so does *Clear* in aio-clipboard).
 - Rename changes only the label; Remove only drops it from the list; the folder stays. The main account keeps
   the id `default` everywhere (scripts, `defaultAccount`, session `account`); its shown name is `mainName` in
   `aio-accounts.json` (`default` clears it). aio-usage shows it via `accounts[].label`.

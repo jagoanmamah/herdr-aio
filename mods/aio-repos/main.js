@@ -237,14 +237,11 @@ export default class RepoBoard extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await this.sh(["fetch", ...list], 600000).then((d) => {
-          this.mergeFetchErr(d.fetch);
-          this.fetchedAt = Date.now();
-        });
-        const d = await this.sh(["pull", ...list], 900000);
+        const d = await this.sh(["sync", ...list], 1500000);
+        this.mergeFetchErr(d.fetch);
+        this.fetchedAt = Date.now();
         this.pull = d.pull;
-        const s = await this.sh(["status", ...list], 60000);
-        for (const r of s.repos) this.status[r.path] = r;
+        for (const r of d.repos) this.status[r.path] = r;
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       this.finish(cx);

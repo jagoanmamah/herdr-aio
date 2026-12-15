@@ -25,6 +25,7 @@ for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.volta/bin "$HOME"/.local/shar
   [ -x "$d/codex" ] && PATH="$PATH:$d"
 done
 export PATH
+HERE="$(cd "$(dirname "$0")" && pwd)"
 HC="$(command -v herdr-core || command -v hc || echo "$HOME/.local/bin/herdr-core")"
 CLAUDE="$(command -v claude || echo "$HOME/.local/bin/claude")"
 SESS="$HOME/.claude/sessions"   # default account; others: aio-accounts (CLAUDE_CONFIG_DIR folders)
@@ -171,16 +172,11 @@ waiting() { case "$WAITED" in *" $1=$2 "*) return ;; esac; WAITED="$WAITED$1=$2 
 LOCK="$(dirname "$LOG")/aio-update.lock"
 running_pid() { local p; p=$(cat "$LOCK" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
 
-# The command line to resume with: same claude flags as before, minus any old resume/continue.
+# The command line to resume with: same claude flags as before, minus the first prompt and any session choice.
 resume_cmd() {   # info-json sid
-  jq -r --arg sid "$2" '
-    [.foreground.argv[1:][]] as $a
-    | reduce range(0; $a|length) as $i ({out: [], skip: false};
-        if .skip then .skip = false
-        elif ($a[$i] == "--resume" or $a[$i] == "-r") then .skip = (($a[$i+1] // "-") | startswith("-") | not)
-        elif ($a[$i] == "--continue" or $a[$i] == "-c" or ($a[$i] | startswith("--resume="))) then .
-        else .out += [$a[$i]] end)
-    | (["claude"] + .out + ["--resume", $sid]) | map(@sh) | join(" ")' <<<"$1"
+  local flags; flags=$("$CLAUDE" --help 2>/dev/null | jq -R -s -c -f "$HERE/claude-flags.jq" 2>/dev/null)
+  [ -n "$flags" ] || flags="{}"
+  jq -r --arg sid "$2" --argjson flags "$flags" -f "$HERE/resume-args.jq" <<<"$1"
 }
 
 restart_one() {   # terminal pid
@@ -204,6 +200,7 @@ restart_one() {   # terminal pid
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info")
   tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   cmd=$(resume_cmd "$info" "$sid")
+  [ -n "$cmd" ] || { log "[$t] could not build the resume command, retry later"; return 1; }
   # a session that never got a message has no transcript, and --resume would fail: start it fresh instead
   if ! ls "${adir:-$HOME/.claude}"/projects/*/"$sid".jsonl >/dev/null 2>&1; then
     cmd="${cmd% \'--resume\' \'$sid\'}"

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Tests for the rules behind the AIO mods. Needs bash, jq, git, node. Works in a temp folder only.
+cd "$(dirname "$0")/../mods" || exit 1
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+fails=0
+is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $2"; echo "  got:  $3"; fails=$((fails + 1)); fi; }
+
+# --- aio-update: the resume command ---
+HELP='Options:
+  --add-dir <directories...>            More directories
+  -c, --continue                        Continue
+  -d, --debug [filter]                  Debug
+                                        --model <x> in a description is not a flag line
+  --allowedTools, --allowed-tools <tools...>
+  --fork-session                        Fork
+  --model <model>                       Model
+  -r, --resume [value]                  Resume
+  --session-id <uuid>                   Id
+  --verbose                             Verbose'
+FLAGS=$(jq -R -s -c -f aio-update/claude-flags.jq <<<"$HELP")
+is "flags from --help" '{"--add-dir":"many","-c":"bool","--continue":"bool","-d":"opt","--debug":"opt","--allowedTools":"many","--allowed-tools":"many","--fork-session":"bool","--model":"one","-r":"opt","--resume":"opt","--session-id":"one","--verbose":"bool"}' "$FLAGS"
+resume() { local f=${F:-$FLAGS}; jq -n --args '{foreground:{argv:$ARGS.positional}}' -- "$@" | jq -r --arg sid S --argjson flags "$f" -f aio-update/resume-args.jq; }
+is "plain" "'claude' '--resume' 'S'" "$(resume claude)"
+is "first prompt is not sent again" "'claude' '--resume' 'S'" "$(resume claude 'fix the bug')"
+is "prompt after a switch" "'claude' '--verbose' '--resume' 'S'" "$(resume claude --verbose 'fix it')"
+is "prompt after a value" "'claude' '--model' 'opus' '--resume' 'S'" "$(resume claude --model opus 'fix it')"
+is "prompt after --" "'claude' '--resume' 'S'" "$(resume claude -- --model)"
+is "many values, = form" "'claude' '--add-dir' 'a' 'b' '--model=opus' '--resume' 'S'" "$(resume claude --add-dir a b --model=opus)"
+is "session flags dropped" "'claude' '--model' 'opus' '--resume' 'S'" "$(resume claude --session-id X --fork-session -r old --model opus -c)"
+is "--resume=id dropped" "'claude' '--resume' 'S'" "$(resume claude --resume=old)"
+is "unknown flag keeps its value" "'claude' '--new' 'v' '--resume' 'S'" "$(resume claude --new v)"
+is "no help text" "'claude' '--model' 'opus' '--resume' 'S'" "$(F='{}' resume claude --model opus 'fix it')"
+
+# --- aio-usage: plan limits ---
+snap() { jq -c --argjson prev "$2" --arg e "$3" --argjson now 200 -f aio-usage/snapshot.jq <<<"$1" | jq -c '[.limits_at, .account_email]'; }
+I='{"cost":{"total_api_duration_ms":5},"rate_limits":{"five_hour":{"used_percentage":9,"resets_at":99},"seven_day":{"used_percentage":1,"resets_at":999}}}'
+P=$(jq -c '. + {captured_at:100, limits_at:100, account_email:"a"}' <<<"$I")
+is "first snapshot" '[200,"b"]' "$(snap "$I" null b)"
+is "refresh after /login keeps the old login" '[100,"a"]' "$(snap "$I" "$P" b)"
+is "a window that expired is not a reply" '[100,"a"]' "$(snap "$(jq -c 'del(.rate_limits.five_hour)' <<<"$I")" "$P" b)"
+is "a reply moves both" '[200,"b"]' "$(snap "$(jq -c '.cost.total_api_duration_ms = 6' <<<"$I")" "$P" b)"
+is "no limits yet" '[null,"b"]' "$(snap '{"cost":{}}' null b)"
+is "newest reply of the current login wins" '{"p":100,"limits_at":800}' "$(printf '%s\n' \
+  '{"rate_limits":{"p":96},"captured_at":900,"limits_at":100,"account_email":"a"}' \
+  '{"rate_limits":{"p":100},"captured_at":800,"limits_at":800,"account_email":"a"}' \
+  '{"rate_limits":{"p":7},"captured_at":999,"account_email":"b"}' | jq -s -c --arg e a -f aio-usage/limits.jq)"
+
+# --- aio-repos: real repositories ---
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+R=$TMP/r; git init -q "$R"; echo 1 > "$R/a"; git -C "$R" add a; git -C "$R" commit -qm 1
+for c in new same gone dirty; do git clone -q "$R" "$TMP/$c"; done
+echo 2 > "$R/a"; git -C "$R" commit -qam 2
+git -C "$TMP/same" pull -q; git -C "$TMP/gone" remote set-url origin "$TMP/nowhere"; echo x > "$TMP/dirty/a"
+out=$(bash aio-repos/repos.sh sync "$TMP/new" "$TMP/same" "$TMP/gone" "$TMP/dirty")
+is "sync results" "updated uptodate failed skipped" "$(jq -r '[.pull[].result] | join(" ")' <<<"$out")"
+is "failed fetch gives its reason" true "$(jq '.pull[2].reason | startswith("fatal:")' <<<"$out")"
+is "status is from after the pull" 0 "$(jq '.repos[0].behind' <<<"$out")"
+touch -t 202001010000 "$TMP/same/.git/index"; touch "$TMP/same/a"; b=$(ls -lT "$TMP/same/.git/index" 2>/dev/null || ls -l --full-time "$TMP/same/.git/index")
+bash aio-repos/repos.sh status "$TMP/same" >/dev/null
+is "status leaves the index alone" "$b" "$(ls -lT "$TMP/same/.git/index" 2>/dev/null || ls -l --full-time "$TMP/same/.git/index")"
+
+# --- aio-accounts: tab names ---
+cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"
+node "$TMP/t.mjs" || fails=$((fails + 1))
+for f in */*.sh; do bash -n "$f" || fails=$((fails + 1)); done
+echo; [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

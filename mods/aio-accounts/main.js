@@ -4,9 +4,11 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, run, theme, appHome, home, shared, checking, window, layout, focused, spaces, panes, readTextFile, writeTextFile } from "herdr";
+import { exec, run, theme, appHome, home, shared, checking, window, layout, focused, spaces, panes, readTextFile, writeTextFile, setShared } from "herdr";
+import { planTab } from "./tab-names.js";
 
 const NAME = "aio-accounts";
+const CONFIRM_MS = 6000;
 const script = () => `${appHome()}/mods/${NAME}/accounts.sh`;
 const file = () => `${appHome()}/data/aio-accounts.json`;
 const GREEN = "#22c55e", YELLOW = "#facc15", RED = "#ef4444";
@@ -76,36 +78,34 @@ export default class AioAccounts extends View {
       this.refresh(cx);
     });
     // tabs this mod opened ("claude · <account>") follow the session's topic: "<topic> · <account>"
-    this.tabSuffix = new Map();
     cx.timer.every(3000, () => this.syncTabNames());
   }
 
-  // Rename agent tabs to "<session topic> · <account>" from the terminal title Claude sets.
-  // Only tabs named "claude · X" or "<anything> · <known account>" are touched, so a name you typed stays.
+  // Rename agent tabs after the terminal title Claude sets (rules in tab-names.js). Which tabs are ours is kept in
+  // the shared value "aio.tabs" = {<tab id>: {suffix, names}}, so a name you typed stays, also after a restart.
   syncTabNames() {
     const accounts = new Set([this.label("default"), ...this.cfg.accounts.map((a) => a.name)]);
-    const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]️?(?=\s)|(?!(?:\p{Emoji}️|[#*]⃣))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
     const lead = new Map();
     for (const p of panes()) {
       if (!p.terminal || !p.program?.agent) continue;
       if (!lead.has(p.tab) || p.focused) lead.set(p.tab, p);
     }
+    if (lead.size === 0) return;
+    const saved = shared("aio.tabs"), next = { ...(saved ?? {}) };
+    let changed = !saved;
     for (const tab of spaces().flatMap((s) => s.tabs)) {
       const p = lead.get(tab.id);
       if (!p || !tab.named) continue;
-      let suffix = this.tabSuffix.get(tab.id);
-      if (!suffix || !tab.name.endsWith(` · ${suffix}`)) {
-        const m = tab.name.match(/^claude · (.+)$/) ?? tab.name.match(/^.+ · ([^·]+)$/);
-        suffix = m && (tab.name.startsWith("claude · ") || accounts.has(m[1].trim())) ? m[1].trim() : null;
-        if (!suffix) { this.tabSuffix.delete(tab.id); continue; }
-        this.tabSuffix.set(tab.id, suffix);
-      }
-      const topic = clean(p.title);
-      const boring = !topic || /^claude( code)?$/i.test(topic) || topic === p.program?.name || topic === p.terminal
-        || /^[~/]/.test(topic) || topic.includes("@");
-      const want = `${boring ? "claude" : topic.slice(0, 60)} · ${suffix}`;
-      if (tab.name !== want) run("tab.rename", { id: tab.id, name: want });
+      const plan = planTab({ name: tab.name, title: p.title, program: p.program?.name, terminal: p.terminal,
+        rec: next[tab.id], accounts, adopt: !saved });
+      if (!plan) { if (next[tab.id]) { delete next[tab.id]; changed = true; } continue; }
+      if (plan.rec !== next[tab.id]) { next[tab.id] = plan.rec; changed = true; }
+      if (tab.name !== plan.want) run("tab.rename", { id: tab.id, name: plan.want });
     }
+    if (!changed) return;
+    const ids = Object.keys(next);   // closed tabs: keep the newest 200
+    for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete next[id];
+    setShared("aio.tabs", next);
   }
 
   T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
@@ -186,7 +186,12 @@ export default class AioAccounts extends View {
   }
 
   remove(cx, name) {
-    if (this.confirm !== name) { this.confirm = name; cx.notify(); return; }
+    if (this.confirm !== name) {
+      this.confirm = name;
+      const at = this.confirmAt = Date.now();   // a click much later must not remove
+      cx.timer.after(CONFIRM_MS, (cx) => { if (this.confirmAt === at) { this.confirm = null; cx.notify(); } });
+      cx.notify(); return;
+    }
     this.confirm = null;
     cx.spawn(async (cx) => {
       await this.save({
@@ -290,7 +295,7 @@ export default class AioAccounts extends View {
         .child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add"); cx.notify(); }, false))
         .child(div().id("aa-quick").flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
           .bg(t.accent).text_color(t.accent_foreground).hover((s) => s.opacity(0.85))
-          .tooltip(`${T.newAgent} · ${this.cfg.defaultAccount}`)
+          .tooltip(`${T.newAgent} · ${this.label(this.cfg.defaultAccount)}`)
           .on_click(() => this.openAgent(this.cfg.defaultAccount)).child(T.newAgent))
         .child(div().id("aa-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))

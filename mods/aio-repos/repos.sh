@@ -5,9 +5,12 @@
 #   repos.sh fetch <repo>...             git fetch (parallel, 4 at a time, 60 s each), then status
 #   repos.sh pull <repo>...              fast-forward to the fetched upstream (git merge --ff-only @{upstream}, no
 #                                        network: run fetch first), only on clean repos with an upstream; one result per repo
+#   repos.sh sync <repo>...              fetch, pull, then status; a repo whose fetch failed is "failed", not "uptodate"
 # Never merges, rebases, stashes or resets.
 set -uo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+# status must not take index.lock: an agent may be committing in the same repo
+export GIT_OPTIONAL_LOCKS=0
 export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
 command -v jq >/dev/null || { echo '{"error":"jq is not installed"}'; exit 0; }
 
@@ -66,18 +69,26 @@ fetch_one() {
   fi
 }
 export -f fetch_one
+fetch_all() { printf '%s\0' "$@" | xargs -0 -n1 -P4 bash -c 'fetch_one "$0"' | jq -s -c '.'; }
 cmd_fetch() {
-  local results
-  results=$(printf '%s\0' "$@" | xargs -0 -n1 -P4 bash -c 'fetch_one "$0"' | jq -s -c '.')
+  local results; results=$(fetch_all "$@")
   cmd_status "$@" | jq -c --argjson f "$results" '. + {fetch:$f}'
 }
 
-cmd_pull() {
+cmd_sync() {
+  local fetched pulled
+  fetched=$(fetch_all "$@"); pulled=$(FETCHED="$fetched" cmd_pull "$@")
+  cmd_status "$@" | jq -c --argjson f "$fetched" --argjson p "$pulled" '. + {fetch:$f} + $p'
+}
+
+cmd_pull() {   # FETCHED: results of the fetch just done, if any
   for r in "$@"; do
     local s; s=$(status_one "$r")
     if [ "$(jq -r '.upstream // empty' <<<"$s")" = "" ]; then jq -cn --arg p "$r" '{path:$p, result:"skipped", reason:"no upstream"}'; continue; fi
     if [ "$(jq -r '.dirty' <<<"$s")" != "0" ]; then jq -cn --arg p "$r" '{path:$p, result:"skipped", reason:"uncommitted changes"}'; continue; fi
     if [ -n "$(jq -r '.state // empty' <<<"$s")" ]; then jq -cn --arg p "$r" '{path:$p, result:"skipped", reason:"rebase/merge in progress"}'; continue; fi
+    local ferr; ferr=$(jq -r --arg p "$r" '.[] | select(.path == $p and (.ok | not)) | .error' <<<"${FETCHED:-[]}")
+    if [ -n "$ferr" ]; then jq -cn --arg p "$r" --arg e "$ferr" '{path:$p, result:"failed", reason:$e}'; continue; fi
     local before after out
     before=$(git -C "$r" rev-parse HEAD 2>/dev/null)
     if out=$(git -C "$r" merge --ff-only --quiet '@{upstream}' 2>&1); then
@@ -95,5 +106,6 @@ case "${1:-}" in
   status) shift; cmd_status "$@" ;;
   fetch) shift; cmd_fetch "$@" ;;
   pull) shift; cmd_pull "$@" ;;
-  *) echo '{"error":"usage: repos.sh scan <depth> <root>... | status|fetch|pull <repo>..."}' ;;
+  sync) shift; cmd_sync "$@" ;;
+  *) echo '{"error":"usage: repos.sh scan <depth> <root>... | status|fetch|pull|sync <repo>..."}' ;;
 esac

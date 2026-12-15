@@ -114,7 +114,7 @@ so rename them there.
 - **Update & restart all**: `claude update` / `codex update` when needed (when Codex is installed more than once,
   e.g. nvm and Homebrew, every install is listed and updated with the npm next to it), then for each agent:
   wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
-  `claude --resume <id>` with its original flags, `codex resume <id>` (or `--last` in the same folder).
+  `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (or `--last` in the same folder).
   Working agents are never interrupted. It runs in the background; the dialog can be closed.
 - Agents of another Claude account are resumed with the same `CLAUDE_CONFIG_DIR`.
 - Agents outside Herdr are listed for a manual restart.
@@ -139,8 +139,9 @@ so rename them there.
 - **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),
   estimated cost. Click an agent to focus it.
 - Cost is an estimate at API list price, not a bill; Codex shows tokens only (no price table).
-- **MCP servers**: health per folder (active, failed, needs login, disabled), checked every 5 minutes. Display only.
-- **Plugins**: installed and built-in plugins with their state, refreshed every minute. Display only.
+- **MCP servers**: health (active, failed, needs login, disabled) for the account and folder of the agent you're looking
+  at, checked every 5 minutes. Display only.
+- **Plugins**: installed and built-in plugins of that same account, refreshed every minute. Display only.
 - Refresh: agents every 15 s while the window is visible. Plan limits change only when an agent gets a reply.
 
 ## aio-repos — Repo tab
@@ -171,7 +172,7 @@ Agents of different accounts run at the same time, each on its own plan limits.
   sidebar (`space / tab`); click one to go to it. Herdr's own agent list can't show the account, so look here
   (or on the Usage tab, where agents of a non-default account carry its name).
 - **+ Agent** on an account opens a new Claude tab with it; the header **+ Agent** uses the default account.
-- Tabs opened this way are named after the session's topic: `<topic> · <account>`. Other tab names stay as they are.
+- Tabs opened this way are named after the session's topic: `<topic> · <account>`. A name you type yourself stays.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
   The main account (`~/.claude`) can be renamed too, e.g. after its email; type `default` to get the old name back.
 - A running agent stays on its account: its history lives in that account's folder.
@@ -254,6 +255,10 @@ herdr-app do layout.switch '{"name":"main"}'
 ```
 
 and remove the `statusLine` entry from `~/.claude/settings.json`. Account folders in `~/.claude-accounts/` are kept.
+
+## Tests
+
+`bash tests/run.sh` checks the rules behind the mods (needs `jq`, `git`, `node`; works in a temp folder).
 
 ## License
 

@@ -51,8 +51,8 @@ for f in "$SESS"/*.json; do
       ctxPct: .context_window.used_percentage, ctxSize: .context_window.context_window_size,
       ctxTokens: ((.context_window.current_usage // {}) | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)),
       cost: .cost.total_cost_usd}' "$CACHE/$sid.json" 2>/dev/null || echo null)
-  out=$(jq -c --argjson o "$out" --argjson m "$main" --argjson s "$subs" --argjson sl "$sl" --arg term "$(term_of "$pid")" --arg acct "$ACCOUNT" \
-    '$o + [{pid, sessionId, name, cwd, status, version, account: $acct, terminal: ($term | select(. != "") // null),
+  out=$(jq -c --argjson o "$out" --argjson m "$main" --argjson s "$subs" --argjson sl "$sl" --arg term "$(term_of "$pid")" --arg acct "$ACCOUNT" --arg cdir "$CDIR" --arg home "$HOME/.claude" \
+    '$o + [{pid, sessionId, name, cwd, status, version, account: $acct, configDir: (if $cdir == $home then null else $cdir end), terminal: ($term | select(. != "") // null),
             model: ($sl.model // $m.model), context: $m.context, messages: $m.messages,
             byModel: $m.byModel, subagents: $s.byModel, statusline: $sl}]' "$f")
 done
