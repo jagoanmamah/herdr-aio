@@ -60,6 +60,10 @@ out=$(bash aio-repos/repos.sh sync "$TMP/new" "$TMP/same" "$TMP/gone" "$TMP/dirt
 is "sync results" "updated uptodate failed skipped" "$(jq -r '[.pull[].result] | join(" ")' <<<"$out")"
 is "failed fetch gives its reason" true "$(jq '.pull[2].reason | startswith("fatal:")' <<<"$out")"
 is "status is from after the pull" 0 "$(jq '.repos[0].behind' <<<"$out")"
+git -C "$TMP/same" worktree add -q -b wt "$TMP/wt" 2>/dev/null
+for i in $(seq 1 40); do git -C "$R" branch "b$i"; done
+out=$(bash aio-repos/repos.sh fetch "$TMP/same" "$TMP/wt" "$TMP/gone")
+is "worktrees are fetched once, both get the result" "gone=false same=true wt=true" "$(jq -r '[.fetch[] | "\(.path | split("/") | last)=\(.ok)"] | sort | join(" ")' <<<"$out")"
 touch -t 202001010000 "$TMP/same/.git/index"; touch "$TMP/same/a"; b=$(ls -lT "$TMP/same/.git/index" 2>/dev/null || ls -l --full-time "$TMP/same/.git/index")
 bash aio-repos/repos.sh status "$TMP/same" >/dev/null
 is "status leaves the index alone" "$b" "$(ls -lT "$TMP/same/.git/index" 2>/dev/null || ls -l --full-time "$TMP/same/.git/index")"

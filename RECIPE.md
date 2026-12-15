@@ -172,6 +172,7 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 ### Watch out
 - Don't count repos without a status yet as "needs attention".
 - Never merge, rebase, stash or reset.
+- Worktrees of one repository are fetched once: parallel fetches fail on the shared refs ("cannot lock ref").
 - `GIT_OPTIONAL_LOCKS=0`: the 30 s status must not take `index.lock` while an agent commits.
 
 ### Done when

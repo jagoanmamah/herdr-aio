@@ -69,7 +69,16 @@ fetch_one() {
   fi
 }
 export -f fetch_one
-fetch_all() { printf '%s\0' "$@" | xargs -0 -n1 -P4 bash -c 'fetch_one "$0"' | jq -s -c '.'; }
+# Worktrees of one repository share their refs: two fetches at once fail with "cannot lock ref". So each
+# repository is fetched once and the result counts for all its worktrees.
+fetch_all() {
+  local r map results
+  map=$(for r in "$@"; do
+    jq -cn --arg p "$r" --arg c "$(git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$r")" '{path:$p, common:$c}'
+  done | jq -s -c 'group_by(.common) | map({first: .[0].path, paths: map(.path)})')
+  results=$(jq -j '.[] | .first + "\u0000"' <<<"$map" | xargs -0 -n1 -P4 bash -c 'fetch_one "$0"' | jq -s -c '.')
+  jq -c --argjson res "$results" '[.[] | .first as $f | .paths[] as $p | $res[] | select(.path == $f) | .path = $p]' <<<"$map"
+}
 cmd_fetch() {
   local results; results=$(fetch_all "$@")
   cmd_status "$@" | jq -c --argjson f "$results" '. + {fetch:$f}'
