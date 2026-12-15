@@ -7,6 +7,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, run, theme, appHome, shared, checking, window, layout } from "herdr";
 
 const NAME = "aio-usage";
+const STALE_MIN = 10;  // plan limits older than this show their age
 const script = () => `${appHome()}/mods/${NAME}/usage.sh`;
 const mcpScript = () => `${appHome()}/mods/${NAME}/mcp.sh`;
 const MCP_EVERY = 5 * 60 * 1000;
@@ -74,6 +75,8 @@ const TEXT = {
     plCount: (on, n) => `${on} on / ${n}`,
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
     left: (d, h) => d > 0 ? `${d}d ${h}h left` : `${h}h left`,
+    expired: "already reset · new numbers after the next reply",
+    asOf: (m) => `as of ${m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`} ago`,
   },
   id: {
     title: "Pemakaian Claude", plan: "Kuota paket", thisAgent: "agent ini", h5: "5 jam", d7: "Mingguan", resets: "reset",
@@ -91,6 +94,8 @@ const TEXT = {
     plCount: (on, n) => `${on} aktif / ${n}`,
     noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
     left: (d, h) => d > 0 ? `sisa ${d} hari ${h} jam` : `sisa ${h} jam`,
+    expired: "sudah reset · angka baru setelah balasan berikutnya",
+    asOf: (m) => `data ${m < 60 ? `${m} menit` : m < 1440 ? `${Math.floor(m / 60)} jam` : `${Math.floor(m / 1440)} hari`} lalu`,
   },
 };
 
@@ -257,12 +262,14 @@ export default class ClaudeUsage extends View {
 
   planCard(t) {
     const T = this.T(), rl = this.data?.rateLimits;
+    // a window past its reset no longer says anything about the current one
+    const expired = (w) => Boolean(w?.resets_at) && w.resets_at * 1000 <= Date.now();
     const line = (label, w, showLeft = label === T.d7) => v_flex().gap(4)
       .child(h_flex().text_size(11.5)
         .child(div().flex_1().text_color(t.foreground).child(label))
-        .child(div().text_color(t.muted).child(w ? `${Math.round(w.used_percentage)}%` : "—")))
-      .child(this.bar(t, w?.used_percentage))
-      .child(div().text_size(10.5).text_color(t.dim).child(w?.resets_at
+        .child(div().text_color(t.muted).child(w && !expired(w) ? `${Math.round(w.used_percentage)}%` : "—")))
+      .child(this.bar(t, expired(w) ? 0 : w?.used_percentage))
+      .child(div().text_size(10.5).text_color(t.dim).child(expired(w) ? T.expired : w?.resets_at
         ? `${T.resets} ${this.resetText(w.resets_at)}${showLeft && this.leftText(w.resets_at) ? ` · ${this.leftText(w.resets_at)}` : ""}`
         : ""));
     const cl = this.data?.codexLimits;
@@ -281,8 +288,10 @@ export default class ClaudeUsage extends View {
     let groups = (this.data?.accounts ?? []).filter((x) => x.rateLimits || sessions.some((y) => y.account === x.name));
     if (groups.length === 0 && this.data?.planAccount) groups = [this.data.planAccount];
     groups.sort((a, b) => (b.name === focusAcct) - (a.name === focusAcct));
+    const age = (x) => Math.floor((Date.now() / 1000 - (x.rateLimits.limits_at ?? Date.now() / 1000)) / 60);
     const limits = (el, x) => x.rateLimits
-      ? el.child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day))
+      ? el.when(age(x) >= STALE_MIN, (e) => e.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(age(x)))))
+        .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day))
       : el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan));
     if (groups.length > 1) {
       for (const x of groups) {

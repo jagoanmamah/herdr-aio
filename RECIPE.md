@@ -123,6 +123,10 @@ Header "Agent usage" with ↻. Then:
 - statusLine snapshots carry `account_email` (`oauthAccount.emailAddress` of the account's `.claude.json` at capture).
   Plan limits use only snapshots of the email logged in now (unstamped ones only while none is stamped), so a
   `/login` with another account never shows the old account's numbers. The card shows that email.
+- A snapshot also carries `limits_at`: when a reply last brought limits (API time or a limit changed, `snapshot.jq`).
+  A plain refresh keeps the previous `limits_at` and `account_email`, since it rewrites old numbers every minute.
+  The newest `limits_at` wins (`limits.jq`, also used by `aio-accounts`), never the newest `captured_at`.
+- A window whose `resets_at` has passed shows `—` and an empty bar; limits older than 10 min show their age.
 - Plan card groups = accounts with limits or running agents; the account of the focused agent (`agents()`
   `.focused` → session `terminal`) is listed first in the accent color with "this agent". A group without limits
   shows "Shown after the next Claude reply".
@@ -186,7 +190,7 @@ Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr ter
   `~/.claude-accounts/<name>` with their own `.claude.json`. List in `data/aio-accounts.json`:
   `{accounts: [{name, dir}], defaultAccount, share, mainName}`.
 - `accounts.sh status` every 30 s while the Accounts tab is on screen: login from `.claude.json` → `oauthAccount` (email, org), live interactive
-  sessions in `<dir>/sessions`, plan limits from the freshest `<dir>/statusline-cache` snapshot. Each session pid is matched to the Herdr
+  sessions in `<dir>/sessions`, plan limits from `<dir>/statusline-cache` with `aio-usage/limits.jq` (current login only). Each session pid is matched to the Herdr
   terminal whose `hc get <t>` `foreground.pid` equals it; `labels.where` gives `space / tab` (`agentList`).
 - Add: `accounts.sh init <dir> [share]` then `tab.new {argv: ["env", "CLAUDE_CONFIG_DIR=<dir>", "claude"]}` so the
   person types `/login`. Share: copy `settings.json`, write `.claude.json` with only `mcpServers`, symlink

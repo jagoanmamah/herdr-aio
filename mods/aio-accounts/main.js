@@ -169,6 +169,7 @@ export default class AioAccounts extends View {
   setDefault(cx, name) { cx.spawn(async (cx) => { await this.save({ defaultAccount: name }); cx.notify(); }); }
 
   bar(t, label, w) {
+    if (w?.resets_at && w.resets_at * 1000 <= Date.now()) w = null;  // already reset: the old % means nothing
     const p = Math.max(0, Math.min(100, w?.used_percentage ?? 0));
     const color = p >= 85 ? RED : p >= 60 ? YELLOW : GREEN;
     return h_flex().flex_1().gap(5).items_center().text_size(10.5)

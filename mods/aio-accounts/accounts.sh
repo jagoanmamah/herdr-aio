@@ -33,10 +33,10 @@ account_json() {   # name dir
     list+=$(jq -cn --arg pid "$pid" --arg r "$row" --arg cwd "$(jq -r '.cwd // ""' "$f")" \
       '($r | split("\t")) as $x | {pid:($pid|tonumber), terminal:($x[0] // null), where:($x[1] // null), cwd:$cwd}')$'\n'
   done
-  rl=null
+  rl=null   # snapshots and the rules to read them come from aio-usage
   if ls "$dir"/statusline-cache/*.json >/dev/null 2>&1; then
-    rl=$(jq -s -c 'map(select(.rate_limits != null)) | sort_by(.captured_at) | last
-                   | if . then .rate_limits + {captured_at} else null end' "$dir"/statusline-cache/*.json 2>/dev/null || echo null)
+    rl=$(jq -s -c --arg e "$(jq -r '.oauthAccount.emailAddress // empty' "$cfg" 2>/dev/null)" \
+      -f "$APP/mods/aio-usage/limits.jq" "$dir"/statusline-cache/*.json 2>/dev/null || echo null)
   fi
   local acct=null
   [ -f "$cfg" ] && acct=$(jq -c '.oauthAccount // null | if . then {email: .emailAddress, org: .organizationName, billing: .billingType} else null end' "$cfg" 2>/dev/null || echo null)

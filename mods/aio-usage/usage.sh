@@ -56,17 +56,12 @@ for f in "$SESS"/*.json; do
             model: ($sl.model // $m.model), context: $m.context, messages: $m.messages,
             byModel: $m.byModel, subagents: $s.byModel, statusline: $sl}]' "$f")
 done
-# plan limits of this account: its freshest statusline snapshot that carries rate_limits
-# made by the account that is logged in now (snapshots carry account_email; older ones without it count only
-# while no stamped snapshot exists)
+# plan limits of this account, from its statusline snapshots (rules in limits.jq)
 if [ "$CDIR" = "$HOME/.claude" ]; then CFG="$HOME/.claude.json"; else CFG="$CDIR/.claude.json"; fi
 EMAIL=$(jq -r '.oauthAccount.emailAddress // empty' "$CFG" 2>/dev/null)
 arl=null
 if ls "$CACHE"/*.json >/dev/null 2>&1; then
-  arl=$(jq -s -c --arg e "$EMAIL" 'map(select(.rate_limits != null))
-                 | (if any(.account_email != null) then map(select(.account_email == $e)) else . end)
-                 | sort_by(.captured_at) | last
-                 | if . then .rate_limits + {captured_at} else null end' "$CACHE"/*.json 2>/dev/null || echo null)
+  arl=$(jq -s -c --arg e "$EMAIL" -f "$HERE/limits.jq" "$CACHE"/*.json 2>/dev/null || echo null)
 fi
 accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson rl "${arl:-null}" \
   --arg l "$([ "$ACCOUNT" = default ] && [ -n "$MAINNAME" ] && echo "$MAINNAME" || echo "$ACCOUNT")" \
