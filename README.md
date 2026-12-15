@@ -171,6 +171,7 @@ Agents of different accounts run at the same time, each on its own plan limits.
   sidebar (`space / tab`); click one to go to it. Herdr's own agent list can't show the account, so look here
   (or on the Usage tab, where agents of a non-default account carry its name).
 - **+ Agent** on an account opens a new Claude tab with it; the header **+ Agent** uses the default account.
+- Tabs opened this way are named after the session's topic: `<topic> · <account>`. Other tab names stay as they are.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
   The main account (`~/.claude`) can be renamed too, e.g. after its email; type `default` to get the old name back.
 - A running agent stays on its account: its history lives in that account's folder.

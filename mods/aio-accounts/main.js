@@ -4,7 +4,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, run, theme, appHome, home, shared, checking, window, layout, focused, spaces, readTextFile, writeTextFile } from "herdr";
+import { exec, run, theme, appHome, home, shared, checking, window, layout, focused, spaces, panes, readTextFile, writeTextFile } from "herdr";
 
 const NAME = "aio-accounts";
 const script = () => `${appHome()}/mods/${NAME}/accounts.sh`;
@@ -75,6 +75,37 @@ export default class AioAccounts extends View {
       this.tickAt = Date.now();
       this.refresh(cx);
     });
+    // tabs this mod opened ("claude · <account>") follow the session's topic: "<topic> · <account>"
+    this.tabSuffix = new Map();
+    cx.timer.every(3000, () => this.syncTabNames());
+  }
+
+  // Rename agent tabs to "<session topic> · <account>" from the terminal title Claude sets.
+  // Only tabs named "claude · X" or "<anything> · <known account>" are touched, so a name you typed stays.
+  syncTabNames() {
+    const accounts = new Set([this.label("default"), ...this.cfg.accounts.map((a) => a.name)]);
+    const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]️?(?=\s)|(?!(?:\p{Emoji}️|[#*]⃣))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+    const lead = new Map();
+    for (const p of panes()) {
+      if (!p.terminal || !p.program?.agent) continue;
+      if (!lead.has(p.tab) || p.focused) lead.set(p.tab, p);
+    }
+    for (const tab of spaces().flatMap((s) => s.tabs)) {
+      const p = lead.get(tab.id);
+      if (!p || !tab.named) continue;
+      let suffix = this.tabSuffix.get(tab.id);
+      if (!suffix || !tab.name.endsWith(` · ${suffix}`)) {
+        const m = tab.name.match(/^claude · (.+)$/) ?? tab.name.match(/^.+ · ([^·]+)$/);
+        suffix = m && (tab.name.startsWith("claude · ") || accounts.has(m[1].trim())) ? m[1].trim() : null;
+        if (!suffix) { this.tabSuffix.delete(tab.id); continue; }
+        this.tabSuffix.set(tab.id, suffix);
+      }
+      const topic = clean(p.title);
+      const boring = !topic || /^claude( code)?$/i.test(topic) || topic === p.program?.name || topic === p.terminal
+        || /^[~/]/.test(topic) || topic.includes("@");
+      const want = `${boring ? "claude" : topic.slice(0, 60)} · ${suffix}`;
+      if (tab.name !== want) run("tab.rename", { id: tab.id, name: want });
+    }
   }
 
   T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }

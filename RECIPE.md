@@ -196,6 +196,8 @@ Herdr's sidebar, click focuses it; "outside Herdr · <folder>" when no Herdr ter
   person types `/login`. Share: copy `settings.json`, write `.claude.json` with only `mcpServers`, symlink
   `CLAUDE.md`, `RTK.md`, `skills`, `agents`, `commands`, `plugins`, `output-styles`. Never copy login or history.
 - `+ Agent` ⇒ `tab.new` in the focused folder with that account (`claude` for default).
+- Every 3 s agent tabs named `claude · X` or `<anything> · <known account>` are renamed (`tab.rename`) to
+  `<terminal title> · <account>`, at most 60 characters of title; generic titles and paths give `claude · <account>`.
 - Rename changes only the label; Remove only drops it from the list; the folder stays. The main account keeps
   the id `default` everywhere (scripts, `defaultAccount`, session `account`); its shown name is `mainName` in
   `aio-accounts.json` (`default` clears it). aio-usage shows it via `accounts[].label`.
