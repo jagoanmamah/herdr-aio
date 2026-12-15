@@ -5,7 +5,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { run, theme, shared, setShared, checking, focused } from "herdr";
+import { run, theme, shared, setShared, checking, focused, terminals } from "herdr";
 
 const MAX_LEN = 20000;
 const CONFIRM_MS = 6000;
@@ -18,6 +18,7 @@ const TEXT = {
     nothing: "The clipboard holds no text.", tooLong: "Too long (max 20,000 characters).", exists: "Already in the list.",
     empty: "Nothing saved yet. Type or paste a text above and press Save.", noMatch: "Nothing matches.",
     pinned: "PINNED", others: "SAVED", copied: "Copied", pasted: "Pasted",
+    noTerm: "That terminal is closed. The text is copied; paste it where you want.",
     paste: "Paste", pasteTip: (t) => t ? `Paste into ${t}` : "Paste into the last terminal",
     pin: "Pin", unpin: "Unpin", edit: "Edit", del: "Remove", chars: (n) => `${n} chars`, lines: (n) => `${n} lines`,
     hint: "Only what you save is listed. Click an entry to copy it; Paste puts it into the terminal you were last in. Clear keeps pinned entries.",
@@ -29,6 +30,7 @@ const TEXT = {
     nothing: "Clipboard tidak berisi teks.", tooLong: "Terlalu panjang (maks 20.000 karakter).", exists: "Sudah ada di daftar.",
     empty: "Belum ada yang disimpan. Ketik atau tempel teks di atas lalu Simpan.", noMatch: "Tidak ada yang cocok.",
     pinned: "DISEMATKAN", others: "TERSIMPAN", copied: "Disalin", pasted: "Ditempel",
+    noTerm: "Terminal itu sudah ditutup. Teks sudah disalin; tempel di tempat yang Anda mau.",
     paste: "Tempel", pasteTip: (t) => t ? `Tempel ke ${t}` : "Tempel ke terminal terakhir",
     pin: "Sematkan", unpin: "Lepas", edit: "Ubah", del: "Hapus", chars: (n) => `${n} karakter`, lines: (n) => `${n} baris`,
     hint: "Hanya yang Anda simpan yang tampil. Klik entri untuk menyalin; Tempel memasukkannya ke terminal terakhir yang Anda pakai. Bersihkan tidak menghapus yang disematkan.",
@@ -96,8 +98,16 @@ export default class AioClipboard extends View {
   }
 
   paste(cx, item, key) {
+    // terminal.paste goes to whatever has the focus, so only paste when the terminal we mean is still there
+    const target = this.lastTerm ?? focused()?.terminal;
+    if (!target || !terminals().some((x) => x.address === target && x.state === "live")) {
+      this.lastTerm = null;
+      this.copy(cx, item, key);
+      this.error = this.T().noTerm;
+      cx.notify(); return;
+    }
     this.copy(cx, item, key, this.T().pasted);
-    if (this.lastTerm) run("pane.focus", { terminal: this.lastTerm });
+    run("pane.focus", { terminal: target });
     run("terminal.paste", {});
   }
 

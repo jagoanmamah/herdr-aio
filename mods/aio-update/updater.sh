@@ -372,9 +372,11 @@ cmd_self_status() {
 # self-update: copy every mod of the fetched repo into Herdr (Herdr reloads them live). Each file is
 # written to a temp name and renamed, so this very script keeps reading its old copy while it runs.
 cmd_self_update() {
-  local d m f dest remote added=() st
-  self_fetch >/dev/null || true
-  [ -d "$SELF/.git" ] || { fail_json "AIO repo not fetched"; }
+  local d m f dest remote added=() st out
+  # no fetch, no install: the old clone may be behind what is installed
+  if ! out=$(self_fetch); then
+    jq -cn --arg e "$(printf '%s' "$out" | tail -1)" '{error: (if $e == "" then "fetch failed" else $e end)}'; return
+  fi
   remote=$(git -C "$SELF" rev-parse HEAD)
   for d in "$SELF"/mods/aio-*/; do
     m=$(basename "$d")

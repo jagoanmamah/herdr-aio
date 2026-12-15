@@ -112,7 +112,7 @@ Header "Agent usage" with ↻. Then:
 - Per Claude session: transcript `<account dir>/projects/*/<id>.jsonl` plus `subagents/*.jsonl`, deduplicated
   by message id, tokens per model; context = last main-thread usage. The statusLine snapshot
   (`<account dir>/statusline-cache/<id>.json`, written by `statusline.sh`) wins for context %, window and cost.
-- Cost when no snapshot: list prices per MTok in `main.js` (cache writes 1.25× / 2× input, fast mode ×2).
+- Cost when no snapshot: list prices per MTok in `prices.js` (a model not listed has no price, never that of an older version) (cache writes 1.25× / 2× input, fast mode ×2).
 - Codex: each `codex` process, its open `rollout-*.jsonl` (`lsof`), last `token_count` event:
   `total_token_usage`, `last_token_usage.input_tokens` as context, `model_context_window`, `rate_limits`
   (`primary` = 5 h, `secondary` = weekly).

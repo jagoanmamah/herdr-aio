@@ -45,6 +45,11 @@ is "newest reply of the current login wins" '{"p":100,"limits_at":800}' "$(print
   '{"rate_limits":{"p":100},"captured_at":800,"limits_at":800,"account_email":"a"}' \
   '{"rate_limits":{"p":7},"captured_at":999,"account_email":"b"}' | jq -s -c --arg e a -f aio-usage/limits.jq)"
 
+# --- aio-usage: claude mcp list ---
+is "mcp names and states" "plugin:ctx:srv remote connected|Gmail connector auth|files local failed" "$(printf '%s\n' 'Checking MCP server health…' '' \
+  'plugin:ctx:srv: https://x/mcp (HTTP) - ✔ Connected' 'claude.ai Gmail: https://y - ! Needs authentication' \
+  'files: npx -y srv - --root /a: b - ✘ Failed to connect' | jq -R -s -r -f aio-usage/mcp-list.jq | jq -r 'map("\(.name) \(.kind) \(.state)") | join("|")')"
+
 # --- aio-repos: real repositories ---
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
 R=$TMP/r; git init -q "$R"; echo 1 > "$R/a"; git -C "$R" add a; git -C "$R" commit -qm 1
@@ -59,8 +64,19 @@ touch -t 202001010000 "$TMP/same/.git/index"; touch "$TMP/same/a"; b=$(ls -lT "$
 bash aio-repos/repos.sh status "$TMP/same" >/dev/null
 is "status leaves the index alone" "$b" "$(ls -lT "$TMP/same/.git/index" 2>/dev/null || ls -l --full-time "$TMP/same/.git/index")"
 
-# --- aio-accounts: tab names ---
+# --- aio-update: updating AIO itself, in a Herdr home of its own ---
+H=$TMP/home; mkdir -p "$H/mods/aio-x" "$H/data"; U=$TMP/up; mkdir -p "$U/mods/aio-x"; git init -q -b main "$U"
+echo old > "$U/mods/aio-x/main.js"; git -C "$U" add .; git -C "$U" commit -qm old
+self() { HERDR_APP_HOME=$H AIO_REPO="file://$U" bash aio-update/updater.sh self-update; }
+self >/dev/null; is "self-update installs" old "$(cat "$H/mods/aio-x/main.js")"
+echo newer > "$H/mods/aio-x/main.js"; mv "$U" "$U.off"; out=$(self)
+is "offline: says so" true "$(jq 'has("error")' <<<"$out")"
+is "offline: installed mods untouched" newer "$(cat "$H/mods/aio-x/main.js")"
+
+# --- aio-accounts: tab names, aio-usage: prices ---
 cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"
+cp aio-usage/prices.js "$TMP/prices.mjs"; cp ../tests/prices.mjs "$TMP/p.mjs"
+node "$TMP/p.mjs" || fails=$((fails + 1))
 node "$TMP/t.mjs" || fails=$((fails + 1))
 for f in */*.sh; do bash -n "$f" || fails=$((fails + 1)); done
 echo; [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

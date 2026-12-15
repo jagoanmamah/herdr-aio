@@ -5,6 +5,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, run, theme, appHome, shared, checking, window, layout } from "herdr";
+import { priceOf } from "./prices.js";
 
 const NAME = "aio-usage";
 const STALE_MIN = 10;  // plan limits older than this show their age
@@ -29,22 +30,6 @@ function onScreen(mod) {
 const REFRESH_EVERY = 15000;
 const MCP_COLOR = { connected: "#22c55e", auth: "#facc15", failed: "#ef4444", disabled: null, unknown: null };
 
-// List prices per million tokens (Claude API docs, 2026-11). Cache writes: 1.25x input (5 min), 2x (1 h).
-const PRICE = {
-  "claude-fable-5-2": [8, 40, 0.20], "claude-mythos-5-2": [8, 40, 0.20],
-  "claude-fable-5-1": [10, 50, 0.25], "claude-mythos-5-1": [10, 50, 0.25],
-  "claude-fable-5": [10, 50, 1.0], "claude-mythos-5": [10, 50, 1.0],
-  "claude-opus-5-5": [4, 20, 0.20], "claude-opus-5": [5, 25, 0.50],
-  "claude-opus-4-8": [5, 25, 0.50], "claude-opus-4-7": [5, 25, 0.50], "claude-opus-4-6": [5, 25, 0.50],
-  "claude-sonnet-5-5": [2, 10, 0.10], "claude-sonnet-5": [2, 10, 0.20], "claude-sonnet-4-6": [3, 15, 0.30],
-  "claude-haiku-5-5": [0.10, 0.50, 0.01], "claude-haiku-4-5": [1, 5, 0.10],
-};
-const priceOf = (model) => {
-  if (!model) return null;
-  const key = Object.keys(PRICE).sort((a, b) => b.length - a.length).find((k) => model.startsWith(k));
-  return key ? PRICE[key] : null;
-};
-
 function usageCost(rows) {
   let usd = 0, known = true;
   for (const r of rows ?? []) {
@@ -66,7 +51,7 @@ const TEXT = {
     tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", noData: "no reply yet",
     estimated: "≈ list price", days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     hint: "Click an agent to open it. Cost is an estimate at API list price, not your bill.",
-    mcp: "MCP servers", mcpActive: (a, n) => `${a} active / ${n}`, mcpChecking: "checking…",
+    mcp: "MCP servers", mcpActive: (a, n) => `${a} active / ${n}`, mcpChecking: "checking…", checkFailed: "Check failed; trying again in a few minutes.", noAgent: "No Claude agent running.",
     mcpGroups: { connected: "Active", failed: "Failed", auth: "Needs login", disabled: "Disabled", unknown: "Unknown" },
     kinds: { connector: "claude.ai", remote: "remote", local: "local" },
     mcpChecked: (m) => m < 1 ? "checked just now" : `checked ${m} min ago`,
@@ -85,7 +70,7 @@ const TEXT = {
     tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", noData: "belum ada balasan",
     estimated: "≈ harga API", days: ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"],
     hint: "Klik agent untuk membukanya. Biaya = perkiraan harga API, bukan tagihan.",
-    mcp: "Server MCP", mcpActive: (a, n) => `${a} aktif / ${n}`, mcpChecking: "memeriksa…",
+    mcp: "Server MCP", mcpActive: (a, n) => `${a} aktif / ${n}`, mcpChecking: "memeriksa…", checkFailed: "Gagal dicek; dicoba lagi beberapa menit lagi.", noAgent: "Tidak ada agent Claude yang berjalan.",
     mcpGroups: { connected: "Aktif", failed: "Gagal", auth: "Perlu login", disabled: "Nonaktif", unknown: "Tidak diketahui" },
     kinds: { connector: "claude.ai", remote: "remote", local: "lokal" },
     mcpChecked: (m) => m < 1 ? "dicek barusan" : `dicek ${m} menit lalu`,
@@ -107,8 +92,8 @@ export default class ClaudeUsage extends View {
   init(_props, cx) {
     this.data = null;
     this.error = null;
-    this.mcp = { data: {}, at: {}, loading: null };       // data, at: per "account|folder"
-    this.plugins = { data: {}, at: {}, loading: null };
+    this.mcp = { data: {}, at: {}, failed: {}, loading: null };       // data, at, failed: per "account|folder"
+    this.plugins = { data: {}, at: {}, failed: {}, loading: null };
     this.plOpen = { installed: true, builtin: false };
     this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
     if (checking()) return;
@@ -169,11 +154,18 @@ export default class ClaudeUsage extends View {
       try {
         const r = await exec(file, [...(s.configDir ? ["--config", s.configDir] : []), s.cwd], { timeout });
         const d = JSON.parse(r.stdout);
-        if (!d.error) st.data[key] = d;
-      } catch (_e) { /* keep the last result */ }
+        if (d.error) throw new Error(d.error);
+        st.data[key] = d; st.failed[key] = false;
+      } catch (_e) { st.failed[key] = true; /* keep the last result */ }
       st.loading = null;
       cx.notify();
     });
+  }
+  // what a card says while it has no result for the shown session
+  emptyText(slot, s) {
+    const T = this.T(), st = this[slot], key = this.keyOf(s);
+    if (!s) return this.data ? T.noAgent : T.mcpChecking;
+    return st.failed[key] && st.loading !== key ? T.checkFailed : T.mcpChecking;
   }
   refreshMcp(cx, force) { this.check(cx, "mcp", mcpScript(), MCP_EVERY, 120000, force); }   // claude mcp list, ~8 s
   refreshPlugins(cx) { this.check(cx, "plugins", pluginScript(), PLUGINS_EVERY, 30000); }
@@ -185,7 +177,7 @@ export default class ClaudeUsage extends View {
         .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(T.plugins.toUpperCase()))
         .when(Boolean(list), (el) => el.child(div().text_size(11).text_color(t.dim)
           .child(T.plCount(list.filter((x) => x.enabled).length, list.length)))));
-    if (!list) return card.child(div().text_size(11.5).text_color(t.dim).child(T.mcpChecking));
+    if (!list) return card.child(div().text_size(11.5).text_color(t.dim).child(this.emptyText("plugins", s)));
     for (const [key, label] of [["installed", T.plInstalled], ["builtin", T.plBuiltin]]) {
       const group = list.filter((x) => x.builtin === (key === "builtin"));
       if (!group.length) continue;
@@ -213,7 +205,7 @@ export default class ClaudeUsage extends View {
         .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshMcp(cx, true))
         .child(this.mcp.loading ? T.mcpChecking : "↻"));
     const card = v_flex().gap(8).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border).child(head);
-    if (!m) return card.child(div().text_size(11.5).text_color(t.dim).child(T.mcpChecking));
+    if (!m) return card.child(div().text_size(11.5).text_color(t.dim).child(this.emptyText("mcp", s)));
 
     for (const f of m.folders) {
       const active = f.servers.filter((x) => x.state === "connected").length;

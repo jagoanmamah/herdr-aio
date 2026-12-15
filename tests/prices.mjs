@@ -1,0 +1,11 @@
+import { priceOf } from "./prices.mjs";
+let bad = 0;
+const is = (what, want, got) => { const ok = JSON.stringify(want) === JSON.stringify(got); if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : ` got ${JSON.stringify(got)}`}`); };
+const opus5 = priceOf("claude-opus-5");
+is("known model", true, Array.isArray(opus5));
+is("date suffix", opus5, priceOf("claude-opus-5-20260101"));
+is("[1m] suffix", priceOf("claude-opus-5-5"), priceOf("claude-opus-5-5[1m]"));
+is("longest name wins", false, JSON.stringify(opus5) === JSON.stringify(priceOf("claude-opus-5-5")));
+is("a newer version has no price", null, priceOf("claude-opus-5-9"));
+is("no model", null, priceOf(null));
+process.exit(bad ? 1 : 0);

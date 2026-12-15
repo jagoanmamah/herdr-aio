@@ -10,26 +10,15 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PA
 unset CLAUDE_CONFIG_DIR
 if [ "${1:-}" = "--config" ]; then export CLAUDE_CONFIG_DIR="$2"; shift 2; fi
 command -v jq >/dev/null || { echo '{"error":"jq is not installed"}'; exit 0; }
+HERE="$(cd "$(dirname "$0")" && pwd)"
 CLAUDE="$(command -v claude || echo "$HOME/.local/bin/claude")"
 
 folders="[]"
 for dir in "$@"; do
   [ -d "$dir" ] || continue
-  list=$(cd "$dir" && "$CLAUDE" mcp list 2>/dev/null)
-  servers=$(printf '%s\n' "$list" | jq -R -s -c '
-    split("\n") | map(select(test(" - (✔|✓|!|⊘|✗|✘)")))
-    | map(capture("^(?<name>[^:]+): (?<target>.*) - (?<status>[^-]+.*)$"))
-    | map({
-        name,
-        kind: (if (.name | startswith("claude.ai ")) then "connector"
-               elif (.target | test("\\((HTTP|SSE)\\)$")) then "remote" else "local" end),
-        state: (.status | if test("Connected") then "connected"
-                elif test("[Aa]uthenticat") then "auth"
-                elif test("Disabled") then "disabled"
-                elif test("Failed|✗|✘") then "failed" else "unknown" end),
-        detail: (.status | sub("^[^A-Za-z]+"; ""))
-      })
-    | map(.name |= sub("^claude\\.ai "; ""))')
+  list=$(cd "$dir" && "$CLAUDE" mcp list 2>/dev/null); code=$?
+  servers=$(jq -R -s -c -f "$HERE/mcp-list.jq" <<<"$list")
+  [ $code -ne 0 ] && [ "${servers:-[]}" = "[]" ] && { echo '{"error":"claude mcp list failed"}'; exit 0; }
   folders=$(jq -c --argjson f "$folders" --arg d "$dir" --argjson s "${servers:-[]}" '$f + [{folder: $d, servers: $s}]' <<<'null')
 done
 jq -n --argjson f "$folders" --argjson now "$(date +%s)" '{checked_at: $now, folders: $f}'

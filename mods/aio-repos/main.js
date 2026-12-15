@@ -197,7 +197,7 @@ export default class RepoBoard extends View {
     cx.spawn(async (cx) => {
       try {
         const d = await this.sh(["status", ...list], 60000);
-        for (const r of d.repos) this.status[r.path] = r;
+        this.takeStatus(d.repos);
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       if (thenFetch && !this.pending) this.pending = "autofetch";
@@ -217,7 +217,7 @@ export default class RepoBoard extends View {
     cx.spawn(async (cx) => {
       try {
         const d = await this.sh(["fetch", ...list], 600000);
-        for (const r of d.repos) this.status[r.path] = r;
+        this.takeStatus(d.repos);
         this.mergeFetchErr(d.fetch);
         this.fetchedAt = Date.now(); this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
@@ -241,7 +241,7 @@ export default class RepoBoard extends View {
         this.mergeFetchErr(d.fetch);
         this.fetchedAt = Date.now();
         this.pull = d.pull;
-        for (const r of d.repos) this.status[r.path] = r;
+        this.takeStatus(d.repos);
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       this.finish(cx);
@@ -252,6 +252,12 @@ export default class RepoBoard extends View {
   saveView(cx) {
     if (this.settings?.group === this.group && this.settings?.filter === this.filter) return;
     cx.spawn(async (cx) => { try { await this.save(cx, { group: this.group, filter: this.filter }); } catch (_e) { /* not worth an error */ } });
+  }
+
+  takeStatus(list) {   // a folder deleted since the last scan leaves the list right away
+    const gone = new Set(list.filter((r) => r.missing || r.notRepo).map((r) => r.path));
+    for (const r of list) { if (gone.has(r.path)) delete this.status[r.path]; else this.status[r.path] = r; }
+    if (gone.size) this.repos = this.repos.filter((p) => !gone.has(p));
   }
 
   mergeFetchErr(list) {   // only the repos just fetched change
