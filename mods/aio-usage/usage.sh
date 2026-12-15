@@ -3,7 +3,9 @@
 #   usage.sh   -> JSON: one entry per running Claude Code session (Herdr terminal or not) with its
 #                 token totals per model (main + sub-agents, deduplicated by message id), current
 #                 context size and model. Cost and percentages are computed in main.js.
+#   usage.sh limits   -> JSON {now, accounts}: only the plan limits per account (cheap, for the quota warning)
 set -uo pipefail
+MODE="${1:-all}"
 unset HC_SCOPE HC_TERMINAL_ID HC_TERMINAL_SOCKET
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
@@ -22,7 +24,8 @@ account_dirs() { if [ -x "$ACCTS" ]; then "$ACCTS" dirs; else printf 'default\t%
 command -v jq >/dev/null || { echo '{"error":"jq is not installed (brew install jq)"}'; exit 0; }
 
 # "pid:terminal" pairs for Claude running in Herdr terminals (bash 3.2: no associative arrays)
-TERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+TERMS=" "
+[ "$MODE" = limits ] || TERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
     "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
       'select(.foreground.argv[0] // "" | test("(^|/)claude$")) | "\(.foreground.pid):\($t)"'
   done | tr '\n' ' ')"
@@ -32,6 +35,7 @@ out="[]"; accts="[]"
 while IFS=$'\t' read -r ACCOUNT CDIR; do
 SESS="$CDIR/sessions"; PROJ="$CDIR/projects"; CACHE="$CDIR/statusline-cache"   # cache written by statusline.sh
 for f in "$SESS"/*.json; do
+  [ "$MODE" = limits ] && break
   [ -f "$f" ] || continue
   pid=$(jq -r .pid "$f"); kill -0 "$pid" 2>/dev/null || continue
   [ "$(jq -r .kind "$f")" = "interactive" ] || continue
@@ -63,10 +67,11 @@ arl=null
 if ls "$CACHE"/*.json >/dev/null 2>&1; then
   arl=$(jq -s -c --arg e "$EMAIL" -f "$HERE/limits.jq" "$CACHE"/*.json 2>/dev/null || echo null)
 fi
-accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson rl "${arl:-null}" \
+accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson rl "${arl:-null}" --arg d "$CDIR" --arg home "$HOME/.claude" \
   --arg l "$([ "$ACCOUNT" = default ] && [ -n "$MAINNAME" ] && echo "$MAINNAME" || echo "$ACCOUNT")" \
-  '$a + [{name:$n, label:$l, email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
+  '$a + [{name:$n, label:$l, configDir:(if $d == $home then null else $d end), email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
 done < <(account_dirs)
+if [ "$MODE" = limits ]; then jq -cn --argjson a "$accts" --argjson now "$(date +%s)" '{now:$now, accounts:$a}'; exit 0; fi
 rl=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0].rateLimits else (map(select(.name=="default"))[0].rateLimits // .[0].rateLimits // null) end' <<<"$accts")
 acct1=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0] else (map(select(.name=="default"))[0] // null) end' <<<"$accts")
 # ---------- Codex CLI (optional): every running codex process and the rollout file it writes ----------

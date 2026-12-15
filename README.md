@@ -134,7 +134,11 @@ so rename them there.
   login they belong to. With several accounts in use, the account of the agent you're looking at comes first,
   marked "this agent"; an account whose agents haven't had a reply yet says so. After `/login` with another account the old numbers are dropped; the new account's
   appear after its first reply.
-  Green below 60%, yellow from 60%, red from 85%. A window past its reset shows `—` until the next reply; numbers
+  Your account is shown in full; the others take one line each (5-hour %, weekly %), click to unfold.
+- **Quota warning**: when an account in use passes 85%, a toast says so once per window and names the account with the
+  most quota left; click it to open an agent there. The panel marks that account and offers **+ Agent**. When every
+  other account is used up, both say which one is back first.
+- Colors: green below 60%, yellow from 60%, red from 85%. A window past its reset shows `—` until the next reply; numbers
   older than 10 minutes show their age ("as of 20 h ago").
 - **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),
   estimated cost. Click an agent to focus it.

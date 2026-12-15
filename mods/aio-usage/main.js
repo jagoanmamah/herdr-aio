@@ -4,8 +4,9 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, agents, run, theme, appHome, shared, checking, window, layout } from "herdr";
+import { exec, agents, run, theme, appHome, home, shared, setShared, checking, window, layout, focused, notify } from "herdr";
 import { priceOf } from "./prices.js";
+import { WARN_AT, used, best, nextFree, warnings } from "./quota.js";
 
 const NAME = "aio-usage";
 const STALE_MIN = 10;  // plan limits older than this show their age
@@ -28,6 +29,7 @@ function onScreen(mod) {
   return path.every((n, i) => !n.hidden && !(n.type === "stack" && n.active && path[i + 1] && n.active !== path[i + 1].id));
 }
 const REFRESH_EVERY = 15000;
+const QUOTA_EVERY = 60 * 1000;   // the quota warning also works while another tab is shown
 const MCP_COLOR = { connected: "#22c55e", auth: "#facc15", failed: "#ef4444", disabled: null, unknown: null };
 
 function usageCost(rows) {
@@ -61,6 +63,9 @@ const TEXT = {
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
     left: (d, h) => d > 0 ? `${d}d ${h}h left` : `${h}h left`,
     expired: "already reset · new numbers after the next reply",
+    most: "most quota left", newAgent: "+ Agent", sugg: (n, p) => `Most quota left: ${n} (${p}% free)`,
+    warnTitle: (n, w, p) => `${n}: ${w} quota ${p}% used`, warnReset: (r) => `Resets ${r}.`, warnW: { five_hour: "5-hour", seven_day: "weekly" },
+    warnGo: (n, p) => `Click: agent on ${n} (${p}% free)`, warnNone: "No other account has quota left.", nextUp: (n, r) => `Others are used up; first back: ${n}, ${r}`,
     asOf: (m) => `as of ${m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`} ago`,
   },
   id: {
@@ -80,6 +85,9 @@ const TEXT = {
     noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
     left: (d, h) => d > 0 ? `sisa ${d} hari ${h} jam` : `sisa ${h} jam`,
     expired: "sudah reset · angka baru setelah balasan berikutnya",
+    most: "sisa terbanyak", newAgent: "+ Agent", sugg: (n, p) => `Sisa kuota terbanyak: ${n} (${p}%)`,
+    warnTitle: (n, w, p) => `${n}: kuota ${w} terpakai ${p}%`, warnReset: (r) => `Reset ${r}.`, warnW: { five_hour: "5 jam", seven_day: "mingguan" },
+    warnGo: (n, p) => `Klik: agent di ${n} (sisa ${p}%)`, warnNone: "Tidak ada akun lain yang masih punya kuota.", nextUp: (n, r) => `Akun lain habis; paling cepat pulih ${n}, ${r}`,
     asOf: (m) => `data ${m < 60 ? `${m} menit` : m < 1440 ? `${Math.floor(m / 60)} jam` : `${Math.floor(m / 1440)} hari`} lalu`,
   },
 };
@@ -95,9 +103,12 @@ export default class ClaudeUsage extends View {
     this.mcp = { data: {}, at: {}, failed: {}, loading: null };       // data, at, failed: per "account|folder"
     this.plugins = { data: {}, at: {}, failed: {}, loading: null };
     this.plOpen = { installed: true, builtin: false };
+    this.planOpen = {};       // account name -> its limits are unfolded
     this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
     if (checking()) return;
     this.refresh(cx);
+    this.checkQuota(cx);
+    cx.timer.every(QUOTA_EVERY, (cx) => this.checkQuota(cx));
     // a short tick that only works while the Usage tab is on screen: opening it catches up within 3 s
     this.tickAt = Date.now();
     cx.timer.every(3000, (cx) => {
@@ -124,6 +135,39 @@ export default class ClaudeUsage extends View {
       } catch (e) { this.error = String(e?.message ?? e); }
       this.loading = false;
       cx.notify();
+    });
+  }
+
+  labelOf(a) { return a.label ?? a.name; }
+
+  // "tab.new" arguments for a Claude agent on that account, in the folder you are working in
+  agentTab(a) {
+    return { name: `claude · ${this.labelOf(a)}`, folder: focused()?.cwd || this.shownSession()?.cwd || home(),
+      argv: a.configDir ? ["env", `CLAUDE_CONFIG_DIR=${a.configDir}`, "claude"] : ["claude"] };
+  }
+
+  // a toast when an account in use passes WARN_AT, with the account that has the most left
+  checkQuota(cx) {
+    if (this.quotaLoading) return;
+    this.quotaLoading = true;
+    cx.spawn(async () => {
+      try {
+        const d = JSON.parse((await exec(script(), ["limits"], { timeout: 30000 })).stdout);
+        const before = shared("aio.quotaWarned") ?? {}, r = warnings(d.accounts ?? [], before, d.now), T = this.T();
+        for (const w of r.list) {
+          const b = best(d.accounts, w.account, d.now), n = b ? null : nextFree(d.accounts, w.account, d.now);
+          notify({
+            title: T.warnTitle(this.labelOf(w.account), T.warnW[w.window], Math.round(w.pct)),
+            body: `${T.warnReset(this.resetText(w.resets_at))} ${b ? T.warnGo(this.labelOf(b.account), Math.round(b.left)) : n ? T.nextUp(this.labelOf(n.account), this.resetText(n.at)) : T.warnNone}`,
+            level: "warning",
+            timeout: 20000,
+            action: b ? { name: "tab.new", args: this.agentTab(b.account) }
+              : { name: "layout.select", args: { stack: "aio-right", child: NAME } },
+          });
+        }
+        if (JSON.stringify(r.warned) !== JSON.stringify(before)) setShared("aio.quotaWarned", r.warned);
+      } catch (_e) { /* next minute again */ }
+      this.quotaLoading = false;
     });
   }
 
@@ -248,10 +292,26 @@ export default class ClaudeUsage extends View {
     return this.T().left(d, h);
   }
 
+  quotaColor(p) { return p >= WARN_AT ? "#ef4444" : p >= 60 ? "#facc15" : "#22c55e"; }  // bright red / yellow / green
   bar(t, pct, h = 5) {
     const p = Math.max(0, Math.min(100, pct ?? 0));
-    const color = p >= 85 ? "#ef4444" : p >= 60 ? "#facc15" : "#22c55e";  // bright red / yellow / green
+    const color = this.quotaColor(p);
     return div().w_full().h(h).rounded(h).bg(t.raised).child(div().h_full().rounded(h).bg(color).w(`${p}%`));
+  }
+
+  // one account on one line: name, "most quota left", 5-hour and weekly use
+  accountRow(t, x, open, isTop, now) {
+    const T = this.T(), pct = (w) => {
+      const p = used(w, now);
+      return div().flex_none().w(34).flex().justify_end().text_color(p == null ? t.dim : this.quotaColor(p)).child(p == null ? "—" : `${Math.round(p)}%`);
+    };
+    return h_flex().id(`cu-acct-${x.name}`).gap(5).items_center().text_size(11.5).cursor_pointer()
+      .tooltip(`${x.email ?? ""}\n${T.h5} · ${T.d7}`)
+      .on_click((_e, cx) => { this.planOpen[x.name] = !open; cx.notify(); })
+      .child(div().flex_none().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(this.labelOf(x)))
+      .when(isTop, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(9.5).text_color("#22c55e").child(T.most)))
+      .child(pct(x.rateLimits?.five_hour)).child(pct(x.rateLimits?.seven_day));
   }
 
   planCard(t) {
@@ -277,8 +337,7 @@ export default class ClaudeUsage extends View {
     // Claude accounts (aio-accounts): every account that has limits or running agents; the account of the
     // agent you're looking at comes first and is marked, so its numbers are the ones on top
     const sessions = this.data?.sessions ?? [];
-    const focusAddr = agents().find((a) => a.focused)?.address;
-    const focusAcct = sessions.find((x) => x.terminal && x.terminal === focusAddr)?.account ?? null;
+    const focusAcct = this.shownSession()?.account ?? null;
     let groups = (this.data?.accounts ?? []).filter((x) => x.rateLimits || sessions.some((y) => y.account === x.name));
     if (groups.length === 0 && this.data?.planAccount) groups = [this.data.planAccount];
     groups.sort((a, b) => (b.name === focusAcct) - (a.name === focusAcct));
@@ -288,12 +347,22 @@ export default class ClaudeUsage extends View {
         .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day))
       : el.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan));
     if (groups.length > 1) {
+      // your account in full, the others on one line each (click to unfold)
+      const now = Date.now() / 1000, current = groups.find((x) => x.name === focusAcct) ?? null;
+      const top = best(this.data.accounts, current, now), later = top ? null : nextFree(this.data.accounts, current, now);
       for (const x of groups) {
-        const mine = x.name === focusAcct;
-        card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(mine ? t.accent : t.dim)
-            .child(`CLAUDE · ${(x.label ?? x.name).toUpperCase()}${mine ? ` · ${T.thisAgent}` : ""}`))
-          .child(who(x.email));
-        card = limits(card, x);
+        const mine = x === current, open = mine || this.planOpen[x.name];
+        if (mine) card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(t.accent)
+          .child(`CLAUDE · ${this.labelOf(x).toUpperCase()} · ${T.thisAgent}`));
+        else card = card.child(this.accountRow(t, x, open, x.name === top?.account.name, now));
+        if (open) card = limits(card.child(who(x.email)), x);
+        const worst = Math.max(used(x.rateLimits?.five_hour, now) ?? 0, used(x.rateLimits?.seven_day, now) ?? 0);
+        if (mine && top && worst >= WARN_AT) card = card.child(h_flex().gap(6).items_center().text_size(11)
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(T.sugg(this.labelOf(top.account), Math.round(top.left))))
+          .child(div().id("cu-move").flex_none().px(7).py(2).rounded(5).cursor_pointer().bg(t.accent).text_color(t.accent_foreground)
+            .hover((s) => s.opacity(0.85)).on_click(() => run("tab.new", this.agentTab(top.account))).child(T.newAgent)));
+        else if (mine && later && worst >= WARN_AT) card = card.child(div().text_size(11).text_color(t.muted)
+          .child(T.nextUp(this.labelOf(later.account), this.resetText(later.at))));
       }
     } else if (groups.length === 1) {
       card = card.when(Boolean(cl), (el) => el.child(sub("CLAUDE"))).child(who(groups[0].email));

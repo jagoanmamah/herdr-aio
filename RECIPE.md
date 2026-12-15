@@ -129,6 +129,10 @@ Header "Agent usage" with ↻. Then:
 - A snapshot also carries `limits_at`: when a reply last brought limits (API time or a limit changed, `snapshot.jq`).
   A plain refresh keeps the previous `limits_at` and `account_email`, since it rewrites old numbers every minute.
   The newest `limits_at` wins (`limits.jq`, also used by `aio-accounts`), never the newest `captured_at`.
+- Other accounts: one line each, `<name> [most quota left] <5h%> <7d%>`, click to unfold. Rules in `quota.js`: quota
+  left = 100 - the fuller window; a suggestion needs 15% left, more than the current account, and another email.
+- Quota warning: `usage.sh limits` (0.2 s) every 60 s, also while another tab is shown; toast at 85% for accounts with a
+  reply in the last 10 min, once per email + window until it resets (shared value `aio.quotaWarned`).
 - A window whose `resets_at` has passed shows `—` and an empty bar; limits older than 10 min show their age.
 - Plan card groups = accounts with limits or running agents; the account of the focused agent (`agents()`
   `.focused` → session `terminal`) is listed first in the accent color with "this agent". A group without limits

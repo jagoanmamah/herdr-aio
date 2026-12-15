@@ -79,6 +79,8 @@ is "offline: installed mods untouched" newer "$(cat "$H/mods/aio-x/main.js")"
 
 # --- aio-accounts: tab names, aio-usage: prices ---
 cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"
+cp aio-usage/quota.js "$TMP/quota.mjs"; cp ../tests/quota.mjs "$TMP/q.mjs"
+node "$TMP/q.mjs" || fails=$((fails + 1))
 cp aio-usage/prices.js "$TMP/prices.mjs"; cp ../tests/prices.mjs "$TMP/p.mjs"
 node "$TMP/p.mjs" || fails=$((fails + 1))
 node "$TMP/t.mjs" || fails=$((fails + 1))
