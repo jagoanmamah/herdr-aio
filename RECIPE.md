@@ -11,7 +11,8 @@ limits, and a new agent per account) and **Clip** (texts you save: copy, paste i
 This recipe covers six mods: `aio-update`, `aio-usage`, `aio-repos`, `aio-accounts`, `aio-clipboard`, `aio-tabs`. For a plain
 install, follow the README. Herdr's own mod rules are in `~/.config/herdr-app/AGENTS.md`.
 
-Before adding: these mods reach the network (registry.npmjs.org, your git remotes), run programs (`claude`,
+Before adding: these mods reach the network (registry.npmjs.org, your git remotes, api.anthropic.com for plan limits with
+each account's own Keychain token), run programs (`claude`,
 `codex`, `git`, `herdr-core`, `lsof`, `ps`) and read files outside their folder (Claude Code and Codex
 session files, `~/.claude.json`, the repositories you watch) and use the clipboard (aio-clipboard reads it on *+ From
 clipboard* only; its list lives in Herdr's persisted shared state).
@@ -126,6 +127,12 @@ Header "Agent usage" with ↻. Then:
   never commands or URLs), `plugins.sh` (`claude plugin list --json`), `main.js`.
 - statusLine in `~/.claude/settings.json`: `bash ~/.config/herdr-app/mods/aio-usage/statusline.sh`, refresh 60 s.
   `statusline.sh` writes to `${CLAUDE_CONFIG_DIR:-~/.claude}/statusline-cache/` so each account keeps its own.
+- `live-limits.sh <account dir>` (run by `usage.sh` for every account in parallel, throttled to once per 3 min with
+  `statusline-cache/.live-try`): Keychain `Claude Code-credentials` (~/.claude) or `Claude Code-credentials-<sha256(dir)[0:8]>`,
+  skipped when the access token is expired (never refreshed), `GET https://api.anthropic.com/api/oauth/usage`
+  (`anthropic-beta: oauth-2025-04-20`, undocumented, the endpoint behind `/usage`) → `statusline-cache/_live.json` in the
+  snapshot shape (`five_hour`/`seven_day` `utilization` → `used_percentage`, ISO `resets_at` → epoch, `limits_at` = now).
+  `limits.jq` takes the newest `limits_at`, so live numbers win over a stale reply; on any failure the old file stays.
 
 - statusLine snapshots carry `account_email` (`oauthAccount.emailAddress` of the account's `.claude.json` at capture).
   Plan limits use only snapshots of the email logged in now (unstamped ones only while none is stamped), so a

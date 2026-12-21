@@ -214,14 +214,18 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 | `~/.config/herdr-app/data/aio-accounts.json` | Claude accounts, default account, "reuse settings" |
 | `~/.config/herdr-app/data/aio-update.log` | log of the last update run |
 | `~/.config/herdr-app/data/aio-self.json`, `aio-self/` | AIO update check: last result and a private clone of this repo |
-| `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost); untouched for 14 days ⇒ removed |
+| `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost); untouched for 14 days ⇒ removed. `_live.json` = the account's plan limits read from Anthropic (see below) |
 | `~/.claude-accounts/<name>/` | the folder of each extra Claude account |
 
 ## What AIO touches
 
 - Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
 - Reads the clipboard only when you press *+ From clipboard*, and writes it when you copy or paste an entry.
-- Network: registry.npmjs.org (latest versions) and your git remotes (`git fetch` / `pull`).
+- Network: registry.npmjs.org (latest versions), your git remotes (`git fetch` / `pull`) and api.anthropic.com
+  (plan limits, at most every 3 min per account: the same numbers as Claude Code's `/usage`, so an idle account is not
+  shown with days-old numbers). For that `live-limits.sh` reads each account's OAuth access token from the macOS Keychain
+  (`Claude Code-credentials[-<hash>]`, as Claude Code stores it) and sends it only there. It never refreshes the token:
+  an account whose token expired (no Claude Code running on it) keeps its statusLine numbers, marked "as of …".
 - Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
   and Codex session files (`~/.codex/sessions`). These are not public formats and may change.
 - Writes only its own files: `~/.config/herdr-app/data/aio-*`, `~/.claude*/statusline-cache/`, and the account

@@ -31,6 +31,10 @@ TERMS=" "
   done | tr '\n' ' ')"
 term_of() { local x="${TERMS##* $1:}"; [ "$x" = "$TERMS" ] && return; echo "${x%% *}"; }
 
+# live plan limits per account (throttled inside, all in parallel; idle accounts otherwise keep days-old numbers)
+while IFS=$'\t' read -r _ CDIR; do "$HERE/live-limits.sh" "$CDIR" & done < <(account_dirs)
+wait
+
 out="[]"; accts="[]"
 while IFS=$'\t' read -r ACCOUNT CDIR; do
 SESS="$CDIR/sessions"; PROJ="$CDIR/projects"; CACHE="$CDIR/statusline-cache"   # cache written by statusline.sh
