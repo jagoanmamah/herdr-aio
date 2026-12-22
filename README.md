@@ -1,14 +1,14 @@
 # AIO — agent tools for Herdr
 
 AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding agents at once:
-**Claude Code** and **Codex CLI**. English / Bahasa Indonesia.
+**Claude Code**, **Codex CLI** and **Antigravity CLI** (`agy`). English / Bahasa Indonesia.
 
 | Mod | Where | What it does |
 |---|---|---|
-| `aio-update` | sidebar card + dialog | Checks Claude Code and Codex versions, updates them, and restarts every agent in Herdr back into its own session. |
+| `aio-update` | sidebar card + dialog | Checks Claude Code, Codex and Antigravity versions, updates them, and restarts every agent in Herdr back into its own session. |
 | `aio-usage` | right panel, **Usage** tab | Plan limits, context fill, tokens and cost per agent, MCP servers, plugins. |
 | `aio-repos` | right panel, **Repo** tab | Git status of every repository under the watched folders, with a safe "pull all". |
-| `aio-accounts` | right panel, **Accounts** tab | Several Claude accounts side by side: login, limits, new agent per account. |
+| `aio-accounts` | right panel, **Accounts** tab | Several Claude and Codex accounts side by side, and the Antigravity login: login, limits, new agent per account. |
 | `aio-clipboard` | right panel, **Clip** tab | Texts you save yourself: copy with one click, paste into the last terminal, pin, edit. |
 | `aio-tabs` | right panel header | The tab strip of the right panel. |
 
@@ -18,7 +18,7 @@ AIO is a set of [Herdr](https://herdr.dev) mods for people who run many coding a
 
 - macOS, [Herdr](https://herdr.dev) (the app and `herdr-core`)
 - `bash`, `curl`, `jq` (`brew install jq`), `git`
-- Claude Code; Codex CLI is optional (used when installed)
+- Claude Code; Codex CLI and Antigravity CLI are optional (used when installed)
 
 ## Install
 
@@ -84,7 +84,14 @@ Drop any tab you don't want (from both `tabs` and `children`). `herdr-app status
 "statusLine": { "type": "command", "command": "bash ~/.config/herdr-app/mods/aio-usage/statusline.sh", "refreshInterval": 60 }
 ```
 
-It also prints a short line under the prompt: `ctx 28% · $12.40 · 5h 23% · 7d 41%`.
+Antigravity (optional): press **Connect** in the Accounts tab, or add this to `~/.gemini/antigravity-cli/settings.json`,
+then restart `agy`. Its status, quota, tokens and conversation id come only from here:
+
+```json
+"statusLine": { "type": "command", "command": "bash ~/.config/herdr-app/mods/aio-usage/agy-statusline.sh" }
+```
+
+The Claude one also prints a short line under the prompt: `ctx 28% · $12.40 · 5h 23% · 7d 41%`.
 
 ### Command palette
 
@@ -95,7 +102,7 @@ Type *AIO* in the palette:
 | AIO: check agent updates & restart agents | opens the update dialog |
 | AIO: show agent usage | shows the Usage tab |
 | AIO: show repositories | shows the Repo tab |
-| AIO: Claude accounts | shows the Accounts tab |
+| AIO: agent accounts | shows the Accounts tab |
 | AIO: clipboard history | shows the Clip tab |
 | AIO: show / hide right panel | toggles the right panel |
 
@@ -117,7 +124,11 @@ so rename them there.
   `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (or `--last` in the same folder).
   Working agents are never interrupted. It runs in the background; the dialog can be closed.
 - An agent with unsent text in its input box is waited for; send or clear the text, or press **Restart now** (drops it).
-- Agents of another Claude account are resumed with the same `CLAUDE_CONFIG_DIR`.
+- Agents of another account are resumed with the same `CLAUDE_CONFIG_DIR` / `CODEX_HOME`.
+- Antigravity: `agy update`, then `/exit` and `agy --conversation <id>`. An agent without the
+  statusLine is listed but not restarted, because its conversation is unknown.
+- Codex and Antigravity keep their original flags too (not the first prompt, `--image` or `--worktree`). Their unsent
+  text is found by typing one letter and taking it back; when that is not conclusive the agent is waited for.
 - Agents outside Herdr are listed for a manual restart.
 - Herdr reports no busy/idle state for Codex, so a Codex agent counts as idle once its session file has been
   quiet for 60 s.
@@ -136,7 +147,9 @@ so rename them there.
   marked "this agent"; an account whose agents haven't had a reply yet says so. After `/login` with another account the old numbers are dropped; the new account's
   appear after its first reply.
   Your account is shown in full; the others take one line each (5-hour %, weekly %), click to unfold.
-- **Quota warning**: when an account in use passes 85%, a toast says so once per window and names the account with the
+- **Codex** limits are shown per account and come from its newest session files (its last reply). **Antigravity** shows
+  every quota bucket it reports, under its own names.
+- **Quota warning** (Claude and Codex, each among its own accounts): when an account in use passes 85%, a toast says so once per window and names the account with the
   most quota left; click it to open an agent there. The panel marks that account and offers **+ Agent**. When every
   other account is used up, both say which one is back first.
 - Colors: green below 60%, yellow from 60%, red from 85%. A window past its reset shows `—` until the next reply; numbers
@@ -169,7 +182,7 @@ Several Claude Code accounts side by side. Each account is its own `CLAUDE_CONFI
 (`~/.claude-accounts/<name>`) with its own login, sessions and history; the normal `~/.claude` is `default`.
 Agents of different accounts run at the same time, each on its own plan limits.
 
-- **+ Account**: type a name; the folder is created and a tab opens with Claude in that account: type `/login`.
+- **+ Account** (header): choose Claude or Codex (when Codex is installed) and type a name. For Claude: the folder is created and a tab opens with Claude in that account: type `/login`.
   With "reuse settings" on, the new account gets `settings.json` (statusLine, enabled plugins), user MCP servers,
   and links to `CLAUDE.md`, skills, agents, commands and plugins of the main account. Login and history are
   never copied. claude.ai connectors (Drive, Gmail, ...) belong to each account and are connected again there.
@@ -180,6 +193,11 @@ Agents of different accounts run at the same time, each on its own plan limits.
 - Tabs opened this way are named after the session's topic: `<topic> · <account>`. A name you type yourself stays.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
   The main account (`~/.claude`) can be renamed too, e.g. after its email; type `default` to get the old name back.
+- **Codex** has its own section with the same buttons: each account is a `CODEX_HOME` folder (`~/.codex-accounts/<name>`,
+  the normal `~/.codex` is `default`); Codex asks for the login when it opens. "Reuse" copies `config.toml` and links
+  `AGENTS.md`, prompts, rules and your skills. Codex tabs keep the name `codex · <account>`.
+- **Antigravity** keeps one login in the system keychain, so it has one card: login, agents, **+ Agent**, and **Connect**
+  for its statusLine (a copy of the old settings is kept as `settings.json.before-aio`; another statusLine is never replaced).
 - A running agent stays on its account: its history lives in that account's folder.
 - List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
 - If several accounts belong to one organization, check its policy before using them for the same work.
@@ -211,23 +229,24 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
 | File | What |
 |---|---|
 | `~/.config/herdr-app/data/aio-repos.json` | watched folders, hidden repos, scan depth |
-| `~/.config/herdr-app/data/aio-accounts.json` | Claude accounts, default account, "reuse settings" |
+| `~/.config/herdr-app/data/aio-accounts.json` | Claude and Codex accounts, default accounts, "reuse settings" |
 | `~/.config/herdr-app/data/aio-update.log` | log of the last update run |
 | `~/.config/herdr-app/data/aio-self.json`, `aio-self/` | AIO update check: last result and a private clone of this repo |
 | `~/.claude*/statusline-cache/` | the last statusLine snapshot of each session (plan limits, context, cost); untouched for 14 days ⇒ removed. `_live.json` = the account's plan limits read from Anthropic (see below) |
-| `~/.claude-accounts/<name>/` | the folder of each extra Claude account |
+| `~/.claude-accounts/<name>/`, `~/.codex-accounts/<name>/` | the folder of each extra account |
+| `~/.gemini/antigravity-cli/statusline-cache/` | the last statusLine snapshot of each `agy`; untouched for 14 days ⇒ removed |
 
 ## What AIO touches
 
-- Runs programs: `claude`, `codex`, `git`, `herdr-core`, `lsof`, `ps`.
+- Runs programs: `claude`, `codex`, `agy`, `git`, `herdr-core`, `lsof`, `ps`.
 - Reads the clipboard only when you press *+ From clipboard*, and writes it when you copy or paste an entry.
-- Network: registry.npmjs.org (latest versions), your git remotes (`git fetch` / `pull`) and api.anthropic.com
+- Network: registry.npmjs.org (latest versions), Antigravity's release server (latest version, when `agy` is installed), your git remotes (`git fetch` / `pull`) and api.anthropic.com
   (plan limits, at most every 3 min per account: the same numbers as Claude Code's `/usage`, so an idle account is not
   shown with days-old numbers). For that `live-limits.sh` reads each account's OAuth access token from the macOS Keychain
   (`Claude Code-credentials[-<hash>]`, as Claude Code stores it) and sends it only there. It never refreshes the token:
   an account whose token expired (no Claude Code running on it) keeps its statusLine numbers, marked "as of …".
 - Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
-  and Codex session files (`~/.codex/sessions`). These are not public formats and may change.
+  and Codex session files (`~/.codex*/sessions`) and, for the email and plan, `auth.json` (its tokens are never shown or sent). These are not public formats and may change.
 - Writes only its own files: `~/.config/herdr-app/data/aio-*`, `~/.claude*/statusline-cache/`, and the account
   folders you create. MCP names are shown, never their commands or URLs.
 
@@ -245,7 +264,8 @@ macOS, Herdr app 0.1.20 with herdr-core 0.1.23, Claude Code 2.1.337, Codex CLI 0
   the statusLine counts since the agent was opened or the last `/clear`.
 - Only agents running inside Herdr are restarted automatically; others are listed.
 - MCP servers and plugins are shown, not switched on or off.
-- Antigravity is not supported (no official terminal CLI).
+- Antigravity support follows its documentation and was tested with a stand-in, not yet with a signed-in `agy`. The
+  Antigravity editor (the desktop app) is not covered.
 - Linux should mostly work but is untested (the scripts use macOS `stat -f`, `ps -o etime`, `lsof`).
 
 ## Troubleshooting
@@ -263,7 +283,7 @@ rm -rf ~/.config/herdr-app/mods/aio-* ~/.config/herdr-app/data/aio-*
 herdr-app do layout.switch '{"name":"main"}'
 ```
 
-and remove the `statusLine` entry from `~/.claude/settings.json`. Account folders in `~/.claude-accounts/` are kept.
+and remove the `statusLine` entry from `~/.claude/settings.json` (and `~/.gemini/antigravity-cli/settings.json`). Account folders in `~/.claude-accounts/` and `~/.codex-accounts/` are kept.
 
 ## Tests
 

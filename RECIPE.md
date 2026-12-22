@@ -1,6 +1,6 @@
 # AIO
 
-Tools for running many Claude Code and Codex agents in Herdr. A small card at the bottom of the sidebar shows the
+Tools for running many Claude Code, Codex and Antigravity CLI agents in Herdr (Codex accounts and Antigravity: see the README). A small card at the bottom of the sidebar shows the
 agent versions and offers one-click update & resume of every agent. A right panel with three tabs shows
 **Usage** (plan limits, context, tokens and cost per agent, MCP servers, plugins), **Repo** (git status of every
 repository with a safe pull all) and **Accounts** (several Claude accounts side by side, each with its login and
@@ -120,7 +120,8 @@ Header "Agent usage" with ↻. Then:
 - Cost when no snapshot: list prices per MTok in `prices.js` (a model not listed has no price, never that of an older version) (cache writes 1.25× / 2× input, fast mode ×2).
 - Codex: each `codex` process, its open `rollout-*.jsonl` (`lsof`), last `token_count` event:
   `total_token_usage`, `last_token_usage.input_tokens` as context, `model_context_window`, `rate_limits`
-  (`primary` = 5 h, `secondary` = weekly).
+  (sorted into 5 h / weekly by `window_minutes`, `codex-limits.jq`; per account by `codex-limits.sh <CODEX_HOME>`).
+- Antigravity: `agy-statusline.sh` writes one snapshot per `agy` process, `agy-session.jq` reads it.
 
 ### Built from
 - `usage.sh`, `session-usage.jq`, `codex-usage.jq`, `statusline.sh`, `mcp.sh` (`claude mcp list`, names only,
@@ -156,7 +157,7 @@ Header "Agent usage" with ↻. Then:
 - Elements have no `.map()`: build a card in a variable and add children in a loop.
 
 ### Done when
-- `usage.sh | jq` lists every running agent with `account`, plus `accounts`, `codex`, `codexLimits`.
+- `usage.sh | jq` lists every running agent with `account`, plus `accounts`, `codexAccounts`, `codex`, `agy`, `agyAccount`.
 - The tab shows plan limits, one card per agent, MCP and plugin cards.
 
 ---

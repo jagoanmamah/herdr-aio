@@ -21,6 +21,8 @@ ACCTS="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/aio-accounts/accounts.sh"
 # name shown for the main account (~/.claude); its id stays "default"
 MAINNAME=$(jq -r '.mainName // empty' "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/aio-accounts.json" 2>/dev/null)
 account_dirs() { if [ -x "$ACCTS" ]; then "$ACCTS" dirs; else printf 'default\t%s\n' "$HOME/.claude"; fi; }
+# (an older aio-accounts answers with an error line: then only ~/.codex)
+codex_dirs() { { [ -x "$ACCTS" ] && "$ACCTS" codex-dirs | grep $'\t'; } || printf 'default\t%s\n' "$HOME/.codex"; }
 command -v jq >/dev/null || { echo '{"error":"jq is not installed (brew install jq)"}'; exit 0; }
 
 # "pid:terminal" pairs for Claude running in Herdr terminals (bash 3.2: no associative arrays)
@@ -75,16 +77,29 @@ accts=$(jq -c --argjson a "$accts" --arg n "$ACCOUNT" --arg e "$EMAIL" --argjson
   --arg l "$([ "$ACCOUNT" = default ] && [ -n "$MAINNAME" ] && echo "$MAINNAME" || echo "$ACCOUNT")" \
   '$a + [{name:$n, label:$l, configDir:(if $d == $home then null else $d end), email:($e | select(. != "") // null), rateLimits:$rl}]' <<<null)
 done < <(account_dirs)
-if [ "$MODE" = limits ]; then jq -cn --argjson a "$accts" --argjson now "$(date +%s)" '{now:$now, accounts:$a}'; exit 0; fi
+# Codex accounts and their plan limits, in the same shape as the Claude ones
+cxaccts="[]"
+if command -v codex >/dev/null; then
+  CXMAIN=$(jq -r '.codex.mainName // empty' "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/aio-accounts.json" 2>/dev/null)
+  while IFS=$'\t' read -r n d; do
+    lg='{}'; [ -x "$ACCTS" ] && lg=$("$ACCTS" codex-login "$d" | jq -c 'select(has("loggedIn"))')
+    crl=$("$HERE/codex-limits.sh" "$d")
+    cxaccts=$(jq -c --argjson a "$cxaccts" --arg n "$n" --arg d "$d" --argjson lg "${lg:-null}" --argjson rl "${crl:-null}" \
+      --arg l "$([ "$n" = default ] && [ -n "$CXMAIN" ] && echo "$CXMAIN" || echo "$n")" --arg home "$HOME/.codex" \
+      '$a + [{kind:"codex", name:$n, label:$l, configDir:(if $d == $home then null else $d end), email:$lg.email, loggedIn:($lg.loggedIn // false), rateLimits:$rl}]' <<<null)
+  done < <(codex_dirs)
+fi
+if [ "$MODE" = limits ]; then jq -cn --argjson a "$accts" --argjson c "$cxaccts" --argjson now "$(date +%s)" '{now:$now, accounts:$a, codexAccounts:$c}'; exit 0; fi
 rl=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0].rateLimits else (map(select(.name=="default"))[0].rateLimits // .[0].rateLimits // null) end' <<<"$accts")
 acct1=$(jq -c '[.[] | select(.rateLimits != null)] | if length == 1 then .[0] else (map(select(.name=="default"))[0] // null) end' <<<"$accts")
 # ---------- Codex CLI (optional): every running codex process and the rollout file it writes ----------
-cx="[]"; cxrl=null
+cx="[]"
 if command -v codex >/dev/null; then
   CXTERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
       "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
         'select([.foreground.argv[0:2][]? // ""] | any(test("(^|/)codex(\\.js)?$"))) | "\(.foreground.pid):\($t)"'
     done | tr '\n' ' ')"
+  CXPIDS=$([ -x "$ACCTS" ] && "$ACCTS" codex-pids)
   for pid in $(pgrep -x codex 2>/dev/null); do
     f=""; for p in $pid $(pgrep -P "$pid" 2>/dev/null); do
       f=$(lsof -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '/rollout-.*\.jsonl$' | head -1); [ -n "$f" ] && break
@@ -94,10 +109,31 @@ if command -v codex >/dev/null; then
     cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
     u='{}'; [ -n "$f" ] && u=$(jq -s -c -f "$HERE/codex-usage.jq" "$f" 2>/dev/null || echo '{}')
     cx=$(jq -c --argjson c "$cx" --argjson u "$u" --argjson pid "$pid" --arg term "$term" --arg cwd "$cwd" \
-      '$c + [$u + {agent:"codex", pid:$pid, terminal:($term | select(. != "") // null), cwd:($u.cwd // $cwd)}]' <<<null)
+      --arg acct "$(awk -F'\t' -v p="$pid" '$1 == p {print $2; exit}' <<<"$CXPIDS")" \
+      '$c + [$u + {agent:"codex", account:(if $acct == "" then "default" else $acct end), pid:$pid, terminal:($term | select(. != "") // null), cwd:($u.cwd // $cwd)}]' <<<null)
   done
-  cxrl=$(jq -c '[.[] | select(.rateLimits != null) | .rateLimits] | last // null' <<<"$cx")
 fi
-jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxrl "$cxrl" --argjson now "$(date +%s)" \
-  --argjson accts "$accts" --argjson a1 "${acct1:-null}" '{now: $now, rateLimits: $rl, planAccount: $a1, accounts: $accts, sessions: $s, codex: $cx, codexLimits: $cxrl}'
+# ---------- Antigravity CLI (optional): every running agy with the snapshot its statusLine wrote ----------
+ag="[]"; agacct=null
+AGYC="$HOME/.gemini/antigravity-cli/statusline-cache"
+if PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null; then
+  AGTERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+      "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+        'select(.foreground.argv[0] // "" | test("(^|/)agy$")) | "\(.foreground.pid):\($t)"'
+    done | tr '\n' ' ')"
+  for pid in $(pgrep -x agy 2>/dev/null); do
+    x="${AGTERMS##* $pid:}"; term=""; [ "$x" != "$AGTERMS" ] && term="${x%% *}"
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+    u='{}'; for f in "$AGYC/$pid.json" ${term:+"$AGYC/$term.json"}; do [ -f "$f" ] && { u=$(jq -c -f "$HERE/agy-session.jq" "$f" 2>/dev/null || echo '{}'); break; }; done
+    # agy starts helper processes under the same name: only the ones in a terminal or with a snapshot are agents
+    [ -z "$term" ] && [ "$u" = '{}' ] && continue
+    ag=$(jq -c --argjson a "$ag" --argjson u "$u" --argjson pid "$pid" --arg term "$term" --arg cwd "$cwd" \
+      '$a + [{agent:"agy"} + $u + {pid:$pid, terminal:($term | select(. != "") // null), cwd:($u.cwd // $cwd)}]' <<<null)
+  done
+  ls "$AGYC"/*.json >/dev/null 2>&1 && agacct=$(cat "$AGYC"/*.json | jq -c -f "$HERE/agy-session.jq" 2>/dev/null \
+    | jq -s -c 'sort_by(.captured_at) | (last | .email) as $e | map(select(.email == $e and (.quota | length) > 0)) | last
+        | if . then {email, plan, quota, at: .captured_at} else null end' 2>/dev/null || echo null)
+fi
+jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxa "$cxaccts" --argjson ag "$ag" --argjson aga "${agacct:-null}" --argjson now "$(date +%s)" \
+  --argjson accts "$accts" --argjson a1 "${acct1:-null}" '{now: $now, rateLimits: $rl, planAccount: $a1, accounts: $accts, sessions: $s, codex: $cx, codexAccounts: $cxa, agy: $ag, agyAccount: $aga}'
 

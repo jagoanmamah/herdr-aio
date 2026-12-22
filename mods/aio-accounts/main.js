@@ -1,4 +1,5 @@
-// AIO accounts for Herdr: several Claude Code accounts side by side, each one a CLAUDE_CONFIG_DIR folder.
+// AIO accounts for Herdr: several Claude Code accounts side by side, each one a CLAUDE_CONFIG_DIR folder, the same
+// for Codex (CODEX_HOME folders, kept under "codex" in the list), and Antigravity's single login.
 // Add / rename / remove accounts here (saved in <app home>/data/aio-accounts.json), log in, see each
 // account's plan limits and agents, and open a new agent with any account. Data: accounts.sh.
 
@@ -30,23 +31,29 @@ function onScreen(mod) {
 
 const TEXT = {
   en: {
-    title: "Claude accounts", add: "+ Account", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
+    title: "Agent accounts", provider: "Account for", add: "+ Account",
+    cxMain: "main (~/.codex)", cxShare: "Reuse config, AGENTS.md, prompts and skills of the main Codex account",
+    agLogin: "The login shows after its first start with the statusLine.", agOther: "Antigravity has another statusLine; AIO leaves it alone, so status and quota stay unknown.",
+    agConnect: "Connect", agNeed: "Status, quota and restart need a statusLine.", agOne: "Antigravity keeps one login on this Mac.", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
     agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, outside: "outside Herdr", def: "default", makeDefault: "Make default", rename: "Rename",
     remove: "Remove", sure: "Sure?", sureLive: (n) => `Sure? ${n} agent${n === 1 ? "" : "s"} still running`, save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
     share: "Reuse settings, MCP, plugins, skills and CLAUDE.md of the main account",
     badName: "Use letters, numbers, - or _ (max 24).", badFile: "data/aio-accounts.json can't be read. Repair or delete it and restart Herdr; until then nothing is saved.", taken: "That name is already used.",
     noLimits: "limits shown after its first reply", h5: "5h", d7: "7d",
-    hint: "Each account is its own Claude login. New agents open with the default account; use + Agent on an account for another one. Removing an account only takes it off this list; its folder stays.",
+    hint: "Each account is its own login. New agents open with the default account; use + Agent on an account for another one. Removing an account only takes it off this list; its folder stays.",
     main: "main (~/.claude)",
   },
   id: {
-    title: "Akun Claude", add: "+ Akun", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
+    title: "Akun agent", provider: "Akun untuk", add: "+ Akun",
+    cxMain: "utama (~/.codex)", cxShare: "Pakai config, AGENTS.md, prompt dan skill dari akun Codex utama",
+    agLogin: "Login tampil setelah dibuka pertama kali dengan statusLine.", agOther: "Antigravity memakai statusLine lain; AIO tidak mengubahnya, jadi status dan kuota tidak diketahui.",
+    agConnect: "Sambungkan", agNeed: "Status, kuota dan restart butuh statusLine.", agOne: "Antigravity hanya menyimpan satu login di Mac ini.", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
     agents: (n) => `${n} agent`, outside: "di luar Herdr", def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
     remove: "Hapus", sure: "Yakin?", sureLive: (n) => `Yakin? ${n} agent masih berjalan`, save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
     share: "Pakai setelan, MCP, plugin, skill dan CLAUDE.md dari akun utama",
     badName: "Pakai huruf, angka, - atau _ (maks 24).", badFile: "data/aio-accounts.json tidak bisa dibaca. Perbaiki atau hapus lalu buka ulang Herdr; sebelum itu tidak ada yang disimpan.", taken: "Nama itu sudah dipakai.",
     noLimits: "kuota tampil setelah balasan pertama", h5: "5j", d7: "7h",
-    hint: "Tiap akun punya login Claude sendiri. Agent baru memakai akun bawaan; pakai + Agent di akun lain untuk akun itu. Hapus hanya mengeluarkan akun dari daftar; foldernya tetap ada.",
+    hint: "Tiap akun punya login sendiri. Agent baru memakai akun bawaan; pakai + Agent di akun lain untuk akun itu. Hapus hanya mengeluarkan akun dari daftar; foldernya tetap ada.",
     main: "utama (~/.claude)",
   },
 };
@@ -110,8 +117,12 @@ export default class AioAccounts extends View {
 
   T() { const l = shared("aio.lang") ?? "en"; return TEXT[l] ?? TEXT.en; }
 
-  // shown name: the main account (~/.claude) keeps the id "default" but can carry a name of your own
-  label(name) { return name === "default" ? (this.cfg.mainName || "default") : name; }
+  // the list of one kind: Claude's fields sit at the top of the file (as before Codex was added), Codex's under "codex"
+  conf(kind) { return kind === "codex" ? { accounts: [], defaultAccount: "default", ...(this.cfg.codex ?? {}) } : this.cfg; }
+  saveKind(kind, patch) { return this.save(kind === "codex" ? { codex: { ...this.conf("codex"), ...patch } } : patch); }
+
+  // shown name: the main account (~/.claude, ~/.codex) keeps the id "default" but can carry a name of your own
+  label(name, kind = "claude") { return name === "default" ? (this.conf(kind).mainName || "default") : name; }
 
   refresh(cx) {
     if (this.loading) return;
@@ -138,48 +149,53 @@ export default class AioAccounts extends View {
     this.cfg = next; this.cfgText = text;
   }
 
-  dirOf(name) {
-    if (name === "default") return `${home()}/.claude`;
-    return this.cfg.accounts.find((a) => a.name === name)?.dir ?? null;
+  dirOf(name, kind = "claude") {
+    if (name === "default") return `${home()}/.${kind}`;
+    return this.conf(kind).accounts.find((a) => a.name === name)?.dir ?? null;
   }
 
-  // A new tab running claude with that account, in the folder you are working in.
-  openAgent(name, label) {
-    const dir = this.dirOf(name);
+  // A new tab running the agent with that account, in the folder you are working in.
+  openAgent(name, label, kind = "claude") {
+    const dir = this.dirOf(name, kind);
     const folder = focused()?.cwd || spaces().find((s) => s.active)?.folder || home();
-    const argv = name === "default" ? ["claude"] : ["env", `CLAUDE_CONFIG_DIR=${dir}`, "claude"];
-    run("tab.new", { name: label ?? `claude · ${this.label(name)}`, folder, argv });
+    const cmd = kind === "claude" ? ["claude"] : (this.status?.[kind]?.argv ?? [kind]);
+    const env = kind === "codex" ? `CODEX_HOME=${dir}` : `CLAUDE_CONFIG_DIR=${dir}`;
+    const argv = kind === "agy" || name === "default" ? cmd : ["env", env, ...cmd];
+    run("tab.new", { name: label ?? (kind === "agy" ? "antigravity" : `${kind} · ${this.label(name, kind)}`), folder, argv });
   }
 
-  startForm(mode, target) {
-    this.form = { mode, target, error: null };
-    this.input.set_value(mode === "rename" ? this.label(target) : "");
+  // pick: opened from the header, where the form also asks which provider the account is for
+  startForm(mode, target, kind = "claude", pick = false) {
+    this.form = { mode, target, kind, pick, error: null };
+    this.input.set_value(mode === "rename" ? this.label(target, kind) : "");
     this.input.focus();
   }
 
   submit(cx) {
     const T = this.T(), f = this.form;
     if (!f) return;
+    const kind = f.kind, conf = this.conf(kind);
     const name = this.input.value().trim();
     if (!/^[A-Za-z0-9_-]{1,24}$/.test(name)) { f.error = T.badName; cx.notify(); return; }
     const main = f.mode === "rename" && f.target === "default";
-    const used = (!main && (name === "default" || name === this.cfg.mainName))
-      || this.cfg.accounts.some((a) => a.name === name && a.name !== f.target);
+    const used = (!main && (name === "default" || name === conf.mainName))
+      || conf.accounts.some((a) => a.name === name && a.name !== f.target);
     if (used) { f.error = T.taken; cx.notify(); return; }
     cx.spawn(async (cx) => { try {
       if (f.mode === "add") {
-        const dir = `${home()}/.claude-accounts/${name}`;
-        const r = await exec(script(), ["init", dir, ...(this.cfg.share ? ["share"] : [])], { timeout: 30000 });
+        const dir = `${home()}/.${kind}-accounts/${name}`;
+        const r = await exec(script(), [kind === "codex" ? "codex-init" : "init", dir, ...(this.cfg.share ? ["share"] : [])], { timeout: 30000 });
         let out = null; try { out = JSON.parse(r.stdout); } catch (_e) { /* no answer: failed */ }
         if (!out?.ok) throw new Error(out?.error ?? (r.stderr?.trim() || "init failed"));
-        await this.save({ accounts: [...this.cfg.accounts, { name, dir }] });
-        this.openAgent(name, `login · ${name}`);   // log in there with /login
+        await this.saveKind(kind, { accounts: [...conf.accounts, { name, dir }] });
+        // Claude: log in there with /login. Codex asks for the login by itself.
+        this.openAgent(name, kind === "claude" ? `login · ${name}` : undefined, kind);
       } else if (main) {
-        await this.save({ mainName: name === "default" ? null : name });
+        await this.saveKind(kind, { mainName: name === "default" ? null : name });
       } else {
-        const accounts = this.cfg.accounts.map((a) => (a.name === f.target ? { ...a, name } : a));
-        const defaultAccount = this.cfg.defaultAccount === f.target ? name : this.cfg.defaultAccount;
-        await this.save({ accounts, defaultAccount });
+        const accounts = conf.accounts.map((a) => (a.name === f.target ? { ...a, name } : a));
+        const defaultAccount = conf.defaultAccount === f.target ? name : conf.defaultAccount;
+        await this.saveKind(kind, { accounts, defaultAccount });
       }
       this.form = null;
       this.input.blur();
@@ -189,9 +205,10 @@ export default class AioAccounts extends View {
     });
   }
 
-  remove(cx, name) {
-    if (this.confirm !== name) {
-      this.confirm = name;
+  remove(cx, name, kind) {
+    const key = `${kind}/${name}`;
+    if (this.confirm !== key) {
+      this.confirm = key;
       const at = this.confirmAt = Date.now();   // a click much later must not remove
       cx.timer.after(CONFIRM_MS, (cx) => { if (this.confirmAt === at) { this.confirm = null; cx.notify(); } });
       cx.notify(); return;
@@ -199,16 +216,29 @@ export default class AioAccounts extends View {
     this.confirm = null;
     cx.notify();
     if (this.broken) return;   // the banner says why
+    const conf = this.conf(kind);
     cx.spawn(async (cx) => {
-      await this.save({
-        accounts: this.cfg.accounts.filter((a) => a.name !== name),
-        defaultAccount: this.cfg.defaultAccount === name ? "default" : this.cfg.defaultAccount,
+      await this.saveKind(kind, {
+        accounts: conf.accounts.filter((a) => a.name !== name),
+        defaultAccount: conf.defaultAccount === name ? "default" : conf.defaultAccount,
       });
       this.refresh(cx);
     });
   }
 
-  setDefault(cx, name) { if (!this.broken) cx.spawn(async (cx) => { await this.save({ defaultAccount: name }); cx.notify(); }); }
+  setDefault(cx, name, kind) { if (!this.broken) cx.spawn(async (cx) => { await this.saveKind(kind, { defaultAccount: name }); cx.notify(); }); }
+
+  // adds AIO's statusLine to Antigravity's settings (accounts.sh keeps any other one)
+  connectAgy(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const out = JSON.parse((await exec(script(), ["agy-setup"], { timeout: 15000 })).stdout);
+        this.agyError = out.error ?? null;
+      } catch (e) { this.agyError = String(e?.message ?? e); }
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
 
   bar(t, label, w) {
     if (w?.resets_at && w.resets_at * 1000 <= Date.now()) w = null;  // already reset: the old % means nothing
@@ -232,41 +262,56 @@ export default class AioAccounts extends View {
       .hover((s) => s.opacity(0.85)).on_click((_e, cx) => onClick(cx)).child(label);
   }
 
-  accountCard(t, a) {
-    const T = this.T(), isDefault = this.cfg.defaultAccount === a.name, main = a.name === "default";
-    const hovered = this.hover === a.name, rl = a.rateLimits;
+  accountCard(t, a, kind = "claude") {
+    const T = this.T(), isDefault = this.conf(kind).defaultAccount === a.name, main = a.name === "default";
+    const key = `${kind}/${a.name}`, hovered = this.hover === key, rl = a.rateLimits;
     const who = a.loggedIn ? [a.email, a.org].filter(Boolean).join(" · ") : T.notLogged;
-    return v_flex().id(`aa-${a.name}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
+    return v_flex().id(`aa-${kind}-${a.name}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
       .border_color(isDefault ? t.accent : t.border)
-      .on_hover((h, cx) => { this.hover = h ? a.name : (this.hover === a.name ? null : this.hover); cx.notify(); })
+      .on_hover((h, cx) => { this.hover = h ? key : (this.hover === key ? null : this.hover); cx.notify(); })
       .child(h_flex().gap(7).items_center()
         .child(div().flex_none().size(7).rounded(4).bg(a.loggedIn ? GREEN : t.dim))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.label(a.name)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.label(a.name, kind)))
         .when(isDefault, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(9.5).text_color(t.muted).child(T.def.toUpperCase())))
         .child(a.loggedIn
-          ? this.button(t, `aa-new-${a.name}`, T.newAgent, () => this.openAgent(a.name), false)
-          : this.button(t, `aa-login-${a.name}`, T.login, () => this.openAgent(a.name, `login · ${this.label(a.name)}`), true)))
-      .child(div().text_size(10.5).text_color(a.loggedIn ? t.muted : YELLOW).truncate().tooltip(main ? T.main : a.dir).child(who))
+          ? this.button(t, `aa-new-${kind}-${a.name}`, T.newAgent, () => this.openAgent(a.name, undefined, kind), false)
+          : this.button(t, `aa-login-${kind}-${a.name}`, T.login, () => this.openAgent(a.name, kind === "claude" ? `login · ${this.label(a.name)}` : undefined, kind), true)))
+      .child(div().text_size(10.5).text_color(a.loggedIn ? t.muted : YELLOW).truncate().tooltip(main ? (kind === "codex" ? T.cxMain : T.main) : a.dir).child(who))
       .when(a.loggedIn, (el) => el.child(rl
         ? h_flex().gap(10).child(this.bar(t, T.h5, rl.five_hour)).child(this.bar(t, T.d7, rl.seven_day))
         : div().text_size(10.5).text_color(t.dim).child(T.noLimits)))
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_size(10.5).text_color(t.dim).child(T.agents(a.agents)))
-        .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name))))
+        .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${kind}-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name, kind))))
         .when(hovered, (el) => el
-          .child(this.link(t, `aa-ren-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name); cx.notify(); })))
+          .child(this.link(t, `aa-ren-${kind}-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name, kind); cx.notify(); })))
         .when(hovered && !main, (el) => el
-          .child(this.link(t, `aa-rm-${a.name}`, this.confirm === a.name ? (a.agents > 0 ? T.sureLive(a.agents) : T.sure) : T.remove, (cx) => this.remove(cx, a.name), this.confirm === a.name ? RED : null))))
-      .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a)));
+          .child(this.link(t, `aa-rm-${kind}-${a.name}`, this.confirm === key ? (a.agents > 0 ? T.sureLive(a.agents) : T.sure) : T.remove, (cx) => this.remove(cx, a.name, kind), this.confirm === key ? RED : null))))
+      .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a, kind)));
+  }
+
+  agyCard(t, a) {
+    const T = this.T(), who = [a.email, a.org].filter(Boolean).join(" · ");
+    const note = this.agyError ?? (a.statusLine === "none" ? T.agNeed : a.statusLine === "other" ? T.agOther : who ? T.agOne : T.agLogin);
+    return v_flex().id("aa-agy").gap(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().gap(7).items_center()
+        .child(div().flex_none().size(7).rounded(4).bg(a.email ? GREEN : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(who || "Antigravity"))
+        .child(this.button(t, "aa-new-agy", T.newAgent, () => this.openAgent("default", undefined, "agy"), false)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).text_size(10.5).text_color(this.agyError ? RED : t.dim).child(note))
+        .when(a.statusLine === "none", (el) => el.child(this.button(t, "aa-agy-setup", T.agConnect, (cx) => this.connectAgy(cx), true))))
+      .child(div().text_size(10.5).text_color(t.dim).child(T.agents(a.agents)))
+      .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, { ...a, name: "default" }, "agy")));
   }
 
   // which agents run on this account: "space / tab", click to go there
-  agentRows(t, a) {
+  agentRows(t, a, kind) {
     const T = this.T();
     let list = v_flex().gap(1);
     for (const g of a.agentList) {
       const label = g.where || (g.terminal ? g.terminal : `${T.outside} · ${(g.cwd || "").split("/").pop()}`);
-      let row = h_flex().id(`aa-ag-${a.name}-${g.pid}`).gap(6).items_center().px(4).py(2).rounded(4)
+      let row = h_flex().id(`aa-ag-${kind}-${a.name}-${g.pid}`).gap(6).items_center().px(4).py(2).rounded(4)
         .child(div().flex_none().size(5).rounded(3).bg(g.terminal ? t.accent : t.dim))
         .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(g.terminal ? t.muted : t.dim).child(label));
       if (g.terminal) row = row.hover((s) => s.bg(t.hover)).on_click(() => run("pane.focus", { terminal: g.terminal }));
@@ -278,7 +323,11 @@ export default class AioAccounts extends View {
   formCard(t) {
     const T = this.T(), f = this.form;
     return v_flex().gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.accent)
-      .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${this.label(f.target)}`).toUpperCase()))
+      .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${this.label(f.target, f.kind)}`).toUpperCase() + (f.kind === "codex" ? " · CODEX" : " · CLAUDE")))
+      .when(Boolean(f.pick), (el) => el.child(h_flex().gap(6).items_center()
+        .child(div().flex_1().text_size(11).text_color(t.muted).child(T.provider))
+        .children([["claude", "Claude"], ["codex", "Codex"]].map(([kind, label]) =>
+          this.button(t, `aa-pick-${kind}`, label, (cx) => { f.kind = kind; f.error = null; this.input.focus(); cx.notify(); }, f.kind === kind)))))
       .child(Input.new(this.input).h(30).px(8).rounded(6).border_1().border_color(f.error ? RED : t.input).bg(t.background).text_size(12).text_color(t.foreground))
       .when(Boolean(f.error), (el) => el.child(div().text_size(10.5).text_color(RED).child(f.error)))
       .when(f.mode === "add", (el) => el.child(h_flex().id("aa-share").gap(7).items_start().cursor_pointer()
@@ -286,7 +335,7 @@ export default class AioAccounts extends View {
         .child(div().flex_none().mt(1).size(12).rounded(3).border_1().border_color(this.cfg.share ? t.accent : t.border)
           .bg(this.cfg.share ? t.accent : t.background).text_size(9).text_color(t.accent_foreground).flex().justify_center()
           .child(this.cfg.share ? "✓" : ""))
-        .child(div().flex_1().text_size(10.5).text_color(t.muted).child(T.share))))
+        .child(div().flex_1().text_size(10.5).text_color(t.muted).child(f.kind === "codex" ? T.cxShare : T.share))))
       .child(h_flex().gap(6).justify_end()
         .child(this.button(t, "aa-cancel", T.cancel, (cx) => { this.form = null; this.input.blur(); cx.notify(); }, false))
         .child(this.button(t, "aa-save", T.save, (cx) => this.submit(cx), true)));
@@ -294,22 +343,34 @@ export default class AioAccounts extends View {
 
   render(cx) {
     const t = theme(), T = this.T();
-    const list = this.status?.accounts ?? [];
+    const list = this.status?.accounts ?? [], codex = this.status?.codex, agy = this.status?.agy;
+    // headings only when there is more than Claude; Claude's "+ Account" stays in the header
+    const section = (label, add) => h_flex().pt(4).px(2).items_center()
+      .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(label))
+      .when(Boolean(add), (el) => el.child(add));
+    const formFor = (kind) => this.form?.kind === kind && !this.form.pick;
     return v_flex().id("aa-board").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(46).flex_none().px(14).gap(8).items_center()
         .child(div().flex_1().text_size(13).font_semibold().child(T.title))
-        .child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add"); cx.notify(); }, false))
+        .child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add", null, "claude", Boolean(this.status?.codex)); cx.notify(); }, false))
         .child(div().id("aa-quick").flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
           .bg(t.accent).text_color(t.accent_foreground).hover((s) => s.opacity(0.85))
-          .tooltip(`${T.newAgent} · ${this.label(this.cfg.defaultAccount)}`)
+          .tooltip(`${T.newAgent} · Claude · ${this.label(this.cfg.defaultAccount)}`)
           .on_click(() => this.openAgent(this.cfg.defaultAccount)).child(T.newAgent))
         .child(div().id("aa-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))
       .child(v_flex().id("aa-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
         .when(Boolean(this.broken), (el) => el.child(div().text_size(11.5).text_color(RED).child(T.badFile)))
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
-        .when(Boolean(this.form), (el) => el.child(this.formCard(t)))
+        .when(Boolean(this.form?.pick), (el) => el.child(this.formCard(t)))
+        .when(Boolean(codex || agy), (el) => el.child(section("CLAUDE")))
+        .when(formFor("claude"), (el) => el.child(this.formCard(t)))
         .children(list.map((a) => this.accountCard(t, a)))
+        .when(Boolean(codex), (el) => el
+          .child(section("CODEX", this.button(t, "aa-add-codex", T.add, (cx) => { this.startForm("add", null, "codex"); cx.notify(); }, false)))
+          .when(formFor("codex"), (e) => e.child(this.formCard(t)))
+          .children(codex.accounts.map((a) => this.accountCard(t, a, "codex"))))
+        .when(Boolean(agy), (el) => el.child(section("ANTIGRAVITY")).child(this.agyCard(t, agy)))
         .child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint)));
   }
 }

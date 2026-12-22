@@ -1,4 +1,4 @@
-// AIO agent updater for Herdr: Claude Code and (when installed) Codex CLI.
+// AIO agent updater for Herdr: Claude Code and (when installed) Codex CLI and Antigravity CLI.
 // - As a sidebar card: checks the Claude Code version every 10 minutes, shows it, posts a toast
 //   when there is something to do.
 // - As a dialog (click the card or toast, or the palette): lists the Claude sessions, and
@@ -22,15 +22,16 @@ const TEXT = {
     tooltip: "Click for agents & update",
     toastUpdateTitle: (v) => `Claude Code ${v} is available`,
     toastUpdateBody: (i) => `Installed ${i}. Click to update and resume every session.`,
-    toastStaleTitle: "Claude agents run an old version",
-    toastStaleBody: (n, v) => `${n} session(s) need a restart to ${v}. Click to restart and resume.`,
+    toastStaleTitle: "Agents run an old version",
+    toastStaleBody: (n, who) => `${n} session(s) need a restart (${who}). Click to restart and resume.`,
     title: "Updates",
     summary: (i, l, u) => `Claude Code ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxSummary: (i, l, u) => `Codex ${i} · latest ${l || "?"} · ${u ? "update available" : "up to date"}`,
     cxIn: (n) => `Codex in Herdr (${n}) — restarted automatically`,
     cxInstalls: (n) => `Codex is installed ${n} times; each one is updated:`,
     cxHow: "Codex: wait until idle → /quit → codex resume <same session>.",
-    old: "old", current: "current", toastCxTitle: (v) => `Codex ${v} is available`,
+    old: "old", current: "current", toastCxTitle: (v) => `Codex ${v} is available`, toastAgTitle: (v) => `Antigravity ${v} is available`,
+    stUnknown: "Status unknown", agTip: "Without its statusLine AIO cannot restart it (Accounts tab: Connect)",
     inHerdr: (n) => `Agents in Herdr (${n}) — restarted automatically`,
     outside: (n) => `Outside Herdr (${n}) — restart these yourself (hover for how)`,
     how: "When updating, each agent first finishes what it is doing, then reopens in the same conversation. No work is lost.",
@@ -61,15 +62,16 @@ const TEXT = {
     tooltip: "Klik untuk detail agent & update",
     toastUpdateTitle: (v) => `Claude Code ${v} tersedia`,
     toastUpdateBody: (i) => `Terpasang ${i}. Klik untuk update & lanjutkan semua sesi.`,
-    toastStaleTitle: "Agent Claude masih versi lama",
-    toastStaleBody: (n, v) => `${n} sesi perlu restart ke ${v}. Klik untuk restart & lanjutkan sesi.`,
+    toastStaleTitle: "Ada agent yang masih versi lama",
+    toastStaleBody: (n, who) => `${n} sesi perlu restart (${who}). Klik untuk restart & lanjutkan sesi.`,
     title: "Update",
     summary: (i, l, u) => `Claude Code ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxSummary: (i, l, u) => `Codex ${i} · terbaru ${l || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
     cxIn: (n) => `Codex di Herdr (${n}) — di-restart otomatis`,
     cxInstalls: (n) => `Codex terpasang ${n} kali; semuanya ikut di-update:`,
     cxHow: "Codex: tunggu idle → /quit → codex resume <sesi yang sama>.",
-    old: "lama", current: "terkini", toastCxTitle: (v) => `Codex ${v} tersedia`,
+    old: "lama", current: "terkini", toastCxTitle: (v) => `Codex ${v} tersedia`, toastAgTitle: (v) => `Antigravity ${v} tersedia`,
+    stUnknown: "Status tidak diketahui", agTip: "Tanpa statusLine, AIO tidak bisa me-restart-nya (tab Accounts: Sambungkan)",
     inHerdr: (n) => `Agent di Herdr (${n}) — di-restart otomatis`,
     outside: (n) => `Di luar Herdr (${n}) — restart sendiri (arahkan kursor untuk caranya)`,
     how: "Saat update, tiap agent menyelesaikan pekerjaannya dulu, lalu dibuka lagi di percakapan yang sama. Tidak ada pekerjaan yang hilang.",
@@ -115,9 +117,12 @@ function analyse(s) {
   const cxStale = cx ? cx.herdr.filter((a) => a.outdated) : [];
   // after a Codex update every running Codex is older than the new binary
   const cxRestart = cxUpdate ? (cx?.herdr ?? []) : cxStale;
-  const anyUpdate = needUpdate || cxUpdate;
-  const restarts = (needUpdate ? s.herdr.filter((a) => verLt(a.version, s.latest)) : stale).length + cxRestart.length;
-  return { needUpdate, target, stale, cx, cxUpdate, cxStale, anyUpdate, restarts, action: anyUpdate || restarts > 0 };
+  const ag = s.agy ?? null;
+  const agUpdate = Boolean(ag && verLt(ag.installed, ag.latest));
+  const agStale = ag ? ag.herdr.filter((a) => a.sessionId && (agUpdate || a.outdated)) : [];
+  const anyUpdate = needUpdate || cxUpdate || agUpdate;
+  const restarts = (needUpdate ? s.herdr.filter((a) => verLt(a.version, s.latest)) : stale).length + cxRestart.length + agStale.length;
+  return { needUpdate, target, stale, cx, cxUpdate, cxStale, ag, agUpdate, agStale, anyUpdate, restarts, action: anyUpdate || restarts > 0 };
 }
 
 // agents the running update still waits for: "[tN] waiting: agent is X" with no later line saying it was handled
@@ -244,12 +249,14 @@ export default class ClaudeUpdate extends View {
   maybeNotify() {
     const s = this.status, a = analyse(s), T = this.T();
     if (!a?.action) return;
-    const key = `${s.installed}>${a.target}:${a.stale.length}|${a.cx?.installed}>${a.cx?.latest}:${a.cxStale.length}`;
+    const key = `${s.installed}>${a.target}:${a.stale.length}|${a.cx?.installed}>${a.cx?.latest}:${a.cxStale.length}`
+      + (a.ag ? `|${a.ag.installed}>${a.ag.latest}:${a.agStale.length}` : "");
     if (shared("aio.notified") === key) return;
     setShared("aio.notified", key);
     notify({
-      title: a.needUpdate ? T.toastUpdateTitle(s.latest) : a.cxUpdate ? T.toastCxTitle(a.cx.latest) : T.toastStaleTitle,
-      body: a.needUpdate ? T.toastUpdateBody(s.installed) : a.cxUpdate ? T.toastUpdateBody(a.cx.installed) : T.toastStaleBody(a.restarts, a.target),
+      title: a.needUpdate ? T.toastUpdateTitle(s.latest) : a.cxUpdate ? T.toastCxTitle(a.cx.latest) : a.agUpdate ? T.toastAgTitle(a.ag.latest) : T.toastStaleTitle,
+      body: a.needUpdate ? T.toastUpdateBody(s.installed) : a.cxUpdate ? T.toastUpdateBody(a.cx.installed) : a.agUpdate ? T.toastUpdateBody(a.ag.installed) : T.toastStaleBody(a.restarts,
+        [a.stale.length && "Claude", a.cxStale.length && "Codex", a.agStale.length && "Antigravity"].filter(Boolean).join(", ")),
       level: "info",
       action: { name: "mod.open", args: { name: NAME } },
     });
@@ -307,15 +314,17 @@ export default class ClaudeUpdate extends View {
     const s = this.status, a = analyse(s), T = this.T();
     let dot = t.idle, title = "Claude Code", badge = T.checking, hot = false;
     if (this.error) { dot = t.blocked; badge = T.checkFailed; }
-    const name = s ? (a.cx ? `Claude ${s.installed} · Codex ${a.cx.installed}` : `Claude Code ${s.installed}`) : "Agents";
+    const name = !s ? "Agents" : !a.cx && !a.ag ? `Claude Code ${s.installed}`
+      : [`Claude ${s.installed}`, a.cx && `Codex ${a.cx.installed}`, a.ag && `Agy ${a.ag.installed || "?"}`].filter(Boolean).join(" · ");
     if (s) title = name;
     if (this.error) { /* keep */ }
     // update: the version change in the title, a short pill (the sidebar is narrow)
     else if (s && a.needUpdate) { dot = t.accent; title = `Claude ${s.installed} → ${s.latest}`; badge = T.updateShort; hot = true; }
     else if (s && a.cxUpdate) { dot = t.accent; title = `Codex ${a.cx.installed} → ${a.cx.latest}`; badge = T.updateShort; hot = true; }
+    else if (s && a.agUpdate) { dot = t.accent; title = `Antigravity ${a.ag.installed} → ${a.ag.latest}`; badge = T.updateShort; hot = true; }
     else if (s && a.restarts) { dot = t.working; badge = T.needRestart(a.restarts); hot = true; }
     else if (this.self?.available) { dot = t.accent; title = `AIO ${short(this.self.installed) || "?"} → ${short(this.self.remote)}`; badge = T.updateShort; hot = true; }
-    else if (s) { dot = t.done; badge = a.cx ? "✓" : T.latest; }
+    else if (s) { dot = t.done; badge = a.cx || a.ag ? "✓" : T.latest; }
 
     const pill = div().flex_none().px(7).py(1).rounded(5).text_size(10.5)
       .bg(hot ? t.solid : t.raised).text_color(hot ? t.solid_foreground : t.muted)
@@ -376,7 +385,7 @@ export default class ClaudeUpdate extends View {
         .child(div().text_size(11).text_color(t.dim).child(T.how));
     }
 
-    const label = !a?.action ? "" : a.needUpdate ? T.goUpdate(`Claude Code ${s.latest}`) : a.cxUpdate ? T.goUpdate(`Codex ${a.cx.latest}`) : T.goRestart(a.restarts);
+    const label = !a?.action ? "" : a.needUpdate ? T.goUpdate(`Claude Code ${s.latest}`) : a.cxUpdate ? T.goUpdate(`Codex ${a.cx.latest}`) : a.agUpdate ? T.goUpdate(`Antigravity ${a.ag.latest}`) : T.goRestart(a.restarts);
     return v_flex().id("cu-dialog").size_full().min_h(0).p(18).gap(14).rounded(8).bg(t.popover).text_size(13)
       .child(head)
       .child(body)
@@ -413,12 +422,15 @@ export default class ClaudeUpdate extends View {
         a.cxUpdate ? T.newAvail(a.cx.latest) : T.upToDate, a.cxUpdate ? "new" : "ok")
         .when(n > 1, (el) => el.tooltip(a.cx.installs.map((x) => `${x.path}  ${x.version}`).join("\n"))));
     }
+    if (a?.ag) rows.child(this.productRow(t, "cu-p-agy", "Antigravity", T.installedV(a.ag.installed || "?"),
+      a.agUpdate ? T.newAvail(a.ag.latest) : a.ag.installed && a.ag.latest ? T.upToDate : T.checkFailed,
+      a.agUpdate ? "new" : a.ag.installed && a.ag.latest ? "ok" : "bad"));
     return rows.child(this.renderSelf(t, T));
   }
 
   renderAgents(t, T, s, a) {
-    const stLabel = (st) => ({ idle: T.stIdle, busy: T.stBusy, waiting: T.stWaiting, done: T.stIdle }[st] ?? st);
-    const stColor = (st) => (st === "busy" ? t.working : st === "waiting" ? t.blocked : t.idle);
+    const stLabel = (st) => ({ idle: T.stIdle, busy: T.stBusy, waiting: T.stWaiting, done: T.stIdle, working: T.stBusy, unknown: T.stUnknown }[st] ?? st);
+    const stColor = (st) => (st === "busy" || st === "working" ? t.working : st === "waiting" ? t.blocked : t.idle);
     const row = (id, name, st, old, tip) => h_flex().id(id).gap(10).items_center().px(4).py(3).text_size(12).tooltip(tip)
       .child(div().flex_none().size(6).rounded(3).bg(stColor(st)))
       .child(div().flex_1().truncate().text_color(t.foreground).child(name))
@@ -428,7 +440,9 @@ export default class ClaudeUpdate extends View {
       `${x.terminal} · Claude ${x.version}`));
     const codex = (a.cx?.herdr ?? []).map((x) => row(`cu-x-${x.terminal}`, "Codex", x.status,
       a.cxUpdate || x.outdated, `${x.terminal} · Codex`));
-    const all = [...claude, ...codex];
+    const agy = (a.ag?.herdr ?? []).map((x) => row(`cu-g-${x.terminal}`, x.name || "Antigravity", x.status,
+      a.agStale.includes(x), `${x.terminal} · Antigravity ${x.version ?? ""}${x.sessionId ? "" : `\n${T.agTip}`}`));
+    const all = [...claude, ...codex, ...agy];
     return v_flex().gap(4)
       .child(div().text_size(12).font_semibold().text_color(t.foreground).child(T.agentsTitle(all.length)))
       .when(all.length === 0, (el) => el.child(div().pl(4).text_size(12).text_color(t.dim).child(T.noAgents)))

@@ -31,6 +31,25 @@ is "--resume=id dropped" "'claude' '--resume' 'S'" "$(resume claude --resume=old
 is "unknown flag keeps its value" "'claude' '--new' 'v' '--resume' 'S'" "$(resume claude --new v)"
 is "no help text" "'claude' '--model' 'opus' '--resume' 'S'" "$(F='{}' resume claude --model opus 'fix it')"
 
+# --- the same for Codex and Antigravity (the functions of updater.sh, with a stand-in `codex --help`) ---
+CXH=$TMP/cxhelp; printf '#!/bin/bash\ncat <<X\n  -c, --config <key=value>\n          Prefer\n  -i, --image <FILE>...\n  -m, --model <MODEL>\n  -s, --sandbox <SANDBOX_MODE>\n          - never:      Never ask\n      --search\n      --worktree\n      --no-daemon\nX\n' > "$CXH"; chmod +x "$CXH"
+eval "$(sed -n '/^CX_DROP=/,/^restart_one()/p' aio-update/updater.sh | sed '$d')"
+HERE=$PWD/aio-update; CODEX=$CXH
+info() { jq -n --args '{foreground:{argv:$ARGS.positional}}' -- "$@"; }
+is "codex: flags kept, prompt dropped" "'codex' 'resume' 'ID' '--no-daemon' '-s' 'read-only' '-c' 'a=\"b c\"' '--search'" "$(cx_resume_cmd "$(info codex --no-daemon -s read-only -c 'a="b c"' --search 'fix it')" ID 1)"
+is "codex: resumed before, npm wrapper" "'codex' 'resume' 'ID' '-m' 'x' --no-daemon" "$(cx_resume_cmd "$(info node /x/codex.js resume OLD -m x)" ID 1)"
+is "codex: image and worktree dropped" "'codex' 'resume' '--last' '--model=x'" "$(cx_resume_cmd "$(info codex -i a.png b.png --model=x --worktree)" "" "")"
+is "agy: flags kept, prompt and old conversation dropped" "'agy' '--conversation' 'c-1' '--model' 'm 1' '--sandbox'" "$(ag_resume_cmd "$(info agy --conversation old --model 'm 1' -i 'do it' --sandbox)" c-1)"
+probe() { jq -n --arg a "$1" --arg b "$2" '[$a, $b]' | jq -f aio-update/probe.jq; }
+L=$'\n'; F="${L}${L}  model · /path"   # screens as Codex 0.179 draws them
+is "probe: example text only" true "$(probe "› old${L}› Ask Codex to do anything${F}${L}  ? for shortcuts" "› old${L}› x${F}${L}")"
+is "probe: draft" false "$(probe "› halo${F}" "› halox${F}")"
+is "probe: draft ending in an empty line" false "$(probe "› halo${L}  ${F}" "› halo${L}  x${F}")"
+is "probe: cursor above more text" false "$(probe "› ${L}  more${F}" "› x${L}  more${F}")"
+is "probe: an earlier message was x" false "$(probe "› x${L}${L}› halo${F}" "› x${L}${L}› halox${F}")"
+is "probe: boxed input" true "$(probe "│ > Type here │${L}╰────╯" "│ > x │${L}╰────╯")"
+is "probe: screen did not change" false "$(probe "busy" "busy")"
+
 # --- aio-update: unsent text in the input box ---
 RULE='────────────────────────────'; box() { printf '%s\n' "$RULE" 'old output' "$RULE" "$@" "$RULE" '  ctx 1%' | jq -R -s -r -f aio-update/input-box.jq; }
 is "empty box" "" "$(box '❯ ')"
@@ -85,6 +104,74 @@ self >/dev/null; is "self-update installs" old "$(cat "$H/mods/aio-x/main.js")"
 echo newer > "$H/mods/aio-x/main.js"; mv "$U" "$U.off"; out=$(self)
 is "offline: says so" true "$(jq 'has("error")' <<<"$out")"
 is "offline: installed mods untouched" newer "$(cat "$H/mods/aio-x/main.js")"
+
+# --- Codex: plan limits from session files ---
+lim() { jq -s -c -f aio-usage/codex-limits.jq; }
+is "codex: both windows" '{"five_hour":{"used_percentage":12,"resets_at":900},"seven_day":{"used_percentage":40,"resets_at":9000},"limits_at":100}' "$(echo \
+  '{"timestamp":"1970-01-01T00:01:40.123Z","payload":{"rate_limits":{"primary":{"used_percent":12,"window_minutes":300,"resets_at":900},"secondary":{"used_percent":40,"window_minutes":10080,"resets_at":9000}}}}' | lim)"
+is "codex: weekly sent as primary" '{"seven_day":{"used_percentage":7,"resets_at":160},"limits_at":100}' "$(echo \
+  '{"timestamp":"1970-01-01T00:01:40Z","payload":{"rate_limits":{"primary":{"used_percent":7,"window_minutes":10080,"resets_in_seconds":60},"secondary":null}}}' | lim)"
+is "codex: no limits" null "$(echo '{"payload":{"rate_limits":null}}' | lim)"
+
+# --- Codex accounts and Antigravity, in a home folder of their own with stand-in programs ---
+X=$TMP/xhome; mkdir -p "$X/.local/bin" "$X/app/data" "$X/.codex/skills/mine" "$X/.codex/skills/.system"
+ln -s "$PWD" "$X/app/mods"; echo 'model = "m"' > "$X/.codex/config.toml"; echo hi > "$X/.codex/AGENTS.md"
+acc() { env -u HC_TERMINAL_ID HOME="$X" PATH="$X/.local/bin:$PATH" HERDR_APP_HOME="$X/app" bash aio-accounts/accounts.sh "$@"; }
+W=$X/.codex-accounts/work
+is "codex-init" true "$(acc codex-init "$W" share | jq .ok)"
+is "codex-init shares config and own skills, no login" "AGENTS.md config.toml skills mine" "$(echo $(ls "$W") $(ls "$W/skills"))"
+echo "{\"accounts\":[],\"codex\":{\"accounts\":[{\"name\":\"work\",\"dir\":\"$W\"}]}}" > "$X/app/data/aio-accounts.json"
+is "codex-dirs" "default work" "$(echo $(acc codex-dirs | cut -f1))"
+is "claude dirs stay as they were" "default" "$(echo $(acc dirs | cut -f1))"
+J=$(printf '{"email":"a@b.c","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}' | base64 | tr -d '\n=' | tr '+/' '-_')
+echo "{\"tokens\":{\"id_token\":\"h.$J.s\",\"access_token\":\"SECRET\"}}" > "$W/auth.json"
+is "codex login: email and plan only" '{"loggedIn":true,"email":"a@b.c","org":"plus"}' "$(acc codex-login "$W")"
+is "codex not logged in" false "$(PATH=/usr/bin:/bin acc codex-login "$X/none" | jq .loggedIn)"
+AG=$X/.gemini/antigravity-cli
+is "agy-setup adds the statusLine" '{"ok":true}' "$(acc agy-setup)"
+is "agy-setup never replaces one" true "$(acc agy-setup | jq 'has("error")')"
+# stand-in agy: a shell under that name, so it is a real process called "agy"
+ln -s /bin/bash "$X/.local/bin/agy"
+cat > "$TMP/agy.sh" <<S
+P='{"conversation_id":"c-1","conversation_title":"Fix login","version":"1.0.0","agent_state":"idle","email":"g@h.i","plan_tier":"Pro","context_window":{"total_input_tokens":900,"total_output_tokens":100,"context_window_size":10000,"used_percentage":28.4},"quota":{"g-weekly":{"remaining_fraction":0.6,"reset_time":"2030-01-01T00:00:00Z"},"off":{"remaining_fraction":0,"disabled":true}}}'
+echo "\$P" | HOME="$X" HC_TERMINAL_ID=t9 sh -c 'bash "$PWD/aio-usage/agy-statusline.sh"' > "$TMP/line"
+echo ready > "$TMP/ready"; read -r cmd < "$TMP/tty"; echo "\$cmd" > "$TMP/typed"
+S
+mkfifo "$TMP/tty"; HOME=$X "$X/.local/bin/agy" "$TMP/agy.sh" & AP=$!
+for _ in $(seq 1 50); do [ -f "$TMP/ready" ] && break; sleep 0.1; done
+is "agy status line" "ctx 28% · quota 40%" "$(cat "$TMP/line")"
+is "agy snapshot knows its process and terminal" "[$AP,\"t9\"]" "$(jq -c '[.pid,.terminal]' "$AG/statusline-cache/$AP.json" 2>/dev/null)"
+is "agy session" '["c-1","Fix login",1000,[{"id":"g-weekly","used_percentage":40,"resets_at":1893456000}]]' \
+  "$(jq -c -f aio-usage/agy-session.jq "$AG/statusline-cache/$AP.json" | jq -c '[.sessionId,.title,.tokens,.quota]')"
+# stand-in herdr-core with one terminal (t9) running that agy; it records what is typed
+cat > "$X/.local/bin/herdr-core" <<S
+#!/bin/bash
+case "\$1" in
+  ls) echo '{"terminals":[{"address":"t9","state":"live"}]}' ;;
+  get) echo '{"address":"t9","state":"live","argv":["/bin/zsh"],"foreground":{"argv":["agy"],"pid":$AP},"status":{"state":"idle"},"labels":{"where":"s / t"}}' ;;
+  read) if [ -f "$TMP/draft" ]; then echo "› halo\$(cat "$TMP/x" 2>/dev/null)"; elif [ -s "$TMP/x" ]; then echo '› x'; else echo '› Ask me'; fi; echo; echo '  model' ;;
+  keys) case "\$3" in x) echo x > "$TMP/x" ;; backspace) rm -f "$TMP/x" ;; ctrl+c) rm -f "$TMP/draft" ;; esac ;;
+  send) echo "\$3" >> "$TMP/sent"; [ "\$3" = /exit ] && echo /exit > "$TMP/tty"; true ;;
+esac
+S
+chmod +x "$X/.local/bin/herdr-core"
+is "accounts: agy login and agent" "[\"g@h.i\",\"Pro\",\"aio\",[\"t9\"]]" "$(acc status | jq -c '.agy | [.email,.org,.statusLine,[.agentList[] | select(.pid == '"$AP"') | .terminal]]')"
+is "usage: agy agent and quota" '["t9",28.4,"g@h.i"]' "$(HOME=$X HERDR_APP_HOME=$X/app bash aio-usage/usage.sh | jq -c '[(.agy[] | select(.pid == '"$AP"') | .terminal, .ctxPct), .agyAccount.email]')"
+touch "$TMP/draft"; HOME=$X HERDR_APP_HOME=$X/app bash aio-update/updater.sh restart t9 > "$TMP/out" 2>&1
+is "agy with unsent text is left alone" "true no" "$(grep -q 'waiting: agent is unsent text' "$TMP/out" && echo true) $([ -f "$TMP/sent" ] && echo yes || echo no)"
+rm -f "$TMP/draft"; HOME=$X HERDR_APP_HOME=$X/app bash aio-update/updater.sh restart t9 >/dev/null 2>&1; wait "$AP" 2>/dev/null
+is "agy restart resumes the conversation" "/exit|cd $(printf %q "$PWD") && 'agy' '--conversation' 'c-1'" "$(paste -sd'|' "$TMP/sent")"
+
+# the same for a Codex of the "work" account: a process called codex with a session file open in that folder
+rm -f "$TMP/ready" "$TMP/sent"; ID=01234567-89ab-cdef-0123-456789abcdef; mkdir -p "$W/sessions/2026/01/01"
+ln -s /bin/bash "$X/.local/bin/codex"
+printf '%s\n' "exec 7>>'$W/sessions/2026/01/01/rollout-x-$ID.jsonl'; echo ready > '$TMP/ready'; read -r c < '$TMP/tty'" > "$TMP/codex.sh"
+"$X/.local/bin/codex" "$TMP/codex.sh" & CP=$!
+for _ in $(seq 1 50); do [ -f "$TMP/ready" ] && break; sleep 0.1; done
+sed -i.bak -e "s/\"argv\":\[\"agy\"\],\"pid\":$AP/\"argv\":[\"codex\"],\"pid\":$CP/" -e 's#= /exit \]#= /quit ]#' "$X/.local/bin/herdr-core"
+is "codex pid belongs to its account" "work" "$(acc codex-pids | awk -F'\t' -v p=$CP '$1 == p {print $2}')"
+HOME=$X HERDR_APP_HOME=$X/app PATH="$X/.local/bin:$PATH" bash aio-update/updater.sh restart t9 >/dev/null 2>&1; wait "$CP" 2>/dev/null
+is "codex restart keeps the account" "/quit|cd $(printf %q "$PWD") && CODEX_HOME=$(printf %q "$W") 'codex' 'resume' '$ID'" "$(paste -sd'|' "$TMP/sent" | sed 's/ --no-daemon//')"
 
 # --- aio-accounts: tab names, aio-usage: prices ---
 cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"

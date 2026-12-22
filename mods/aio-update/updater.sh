@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Backend of the aio-update Herdr mod (part of AIO). Agents: Claude Code and, when installed, Codex CLI.
+# Backend of the aio-update Herdr mod (part of AIO). Agents: Claude Code and, when installed, Codex CLI and
+# Antigravity CLI (agy).
 #
 #   updater.sh status              JSON: installed + latest Claude Code version, Claude sessions
 #                                  inside Herdr (restartable) and outside Herdr (manual).
@@ -13,6 +14,8 @@
 #
 # Codex: installed vs npm @openai/codex, `codex update`, and every Codex in a Herdr terminal that was
 # started before the installed codex changed is restarted with `codex resume <id>` (else --last, same folder).
+# Antigravity: `agy --version` vs its release manifest, `agy update`, and every agy in a Herdr terminal whose version
+# (from its statusLine snapshot, aio-usage/agy-statusline.sh) is old is resumed with `agy --conversation <id>`.
 # Needs: bash, curl, jq, herdr-core, claude (codex optional). Log: ~/.config/herdr-app/data/aio-update.log
 # Env:   CLAUDE_UPDATE_CHANNEL=latest|stable  (npm dist-tag to compare with, default latest)
 set -uo pipefail
@@ -39,6 +42,9 @@ acct_of() { local n d; while IFS=$'\t' read -r n d; do case "$1" in "$d"/session
 LOG="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/aio-update.log"
 CHANNEL="${CLAUDE_UPDATE_CHANNEL:-latest}"
 CODEX="$(command -v codex || true)"
+AGY="$(command -v agy || true)"
+AGY_CACHE="$HOME/.gemini/antigravity-cli/statusline-cache"
+AGY_MANIFESTS="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"   # as its installer
 
 fail_json() { printf '{"error":"%s"}\n' "$1"; exit 0; }
 
@@ -135,6 +141,46 @@ cx_rows() {
   echo "$rows"
 }
 
+# "CODEX_HOME=<dir> " for a Codex of another account (aio-accounts), else nothing: its sessions live in that folder
+cx_env() {   # pid
+  local p d; [ -x "$ACCTS" ] || return 0
+  for p in $1 $(pgrep -P "$1" 2>/dev/null); do
+    d=$("$ACCTS" codex-pids | awk -F'\t' -v p="$p" '$1 == p {print $3; exit}')
+    [ -n "$d" ] && { [ "$d" = "$HOME/.codex" ] || printf 'CODEX_HOME=%q ' "$d"; return 0; }
+  done
+}
+
+# ---------- Antigravity CLI ----------
+semver() { grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+ag_installed() { [ -n "$AGY" ] && "$AGY" --version </dev/null 2>/dev/null | semver; }
+ag_latest() {
+  local a; case "$(uname -m)" in arm64|aarch64) a=arm64 ;; *) a=amd64 ;; esac
+  curl -fsS --max-time 15 "$AGY_MANIFESTS/$(uname -s | tr 'A-Z' 'a-z')_$a.json" | jq -r '.version // empty' | semver
+}
+herdr_agy() {   # "terminal pid"
+  [ -n "$AGY" ] || return 0
+  "$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
+    "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
+      'select(.foreground.argv[0] // "" | test("(^|/)agy$")) | "\($t) \(.foreground.pid)"'
+  done
+}
+ag_snap() { [ -f "$AGY_CACHE/$1.json" ] && cat "$AGY_CACHE/$1.json" || echo '{}'; }   # pid
+ag_state() {   # pid -> idle | working | waiting | unknown (no statusLine snapshot)
+  ag_snap "$1" | jq -r 'if .tool_confirmation_pending then "waiting" elif .agent_state == null then "unknown"
+    elif .agent_state == "idle" and (.pending_input_count // 0) == 0 and (.task_count // 0) == 0 then "idle" else "working" end'
+}
+ag_old() { local v; v=$(ag_snap "$1" | jq -r '.version // empty' | semver); [ -n "$v" ] && [ -n "$2" ] && ver_lt "$v" "$2"; }   # pid installed
+ag_rows() {   # installed
+  local rows="[]" t pid old
+  while read -r t pid; do
+    [ -z "$t" ] && continue
+    old=false; ag_old "$pid" "$1" && old=true
+    rows=$(ag_snap "$pid" | jq -c --argjson r "$rows" --arg t "$t" --argjson pid "$pid" --arg st "$(ag_state "$pid")" --argjson old $old \
+      '$r + [{terminal:$t, pid:$pid, status:$st, name:.conversation_title, version, sessionId:.conversation_id, outdated:$old}]')
+  done < <(herdr_agy)
+  echo "$rows"
+}
+
 cmd_status() {
   command -v jq >/dev/null || fail_json "jq is not installed (brew install jq)"
   [ -x "$HC" ] || fail_json "herdr-core not found"
@@ -161,9 +207,14 @@ cmd_status() {
     codex=$(jq -cn --arg i "$(cx_installed)" --arg l "$(cx_latest || true)" --argjson h "$(cx_rows)" --argjson all "$(cx_installs_json)" \
       '{installed:$i, latest:$l, herdr:$h, installs:$all}')
   fi
-  jq -n --arg i "$inst" --arg l "$lat" --arg lang "$lang" --argjson s "$rows" --argjson o "$outside" --argjson cx "$codex" \
+  local agy=null agi
+  if [ -n "$AGY" ]; then
+    agi=$(ag_installed)
+    agy=$(jq -cn --arg i "$agi" --arg l "$(ag_latest || true)" --argjson h "$(ag_rows "$agi")" '{installed:$i, latest:$l, herdr:$h}')
+  fi
+  jq -n --argjson ag "$agy" --arg i "$inst" --arg l "$lat" --arg lang "$lang" --argjson s "$rows" --argjson o "$outside" --argjson cx "$codex" \
     --argjson run "$([ -n "$(running_pid)" ] && echo true || echo false)" \
-    '{installed:$i, latest:$l, systemLang:$lang, herdr:$s, outside:$o, codex:$cx, running:$run}'
+    '{installed:$i, latest:$l, systemLang:$lang, herdr:$s, outside:$o, codex:$cx, agy:$ag, running:$run}'
 }
 
 log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
@@ -188,6 +239,38 @@ has_draft() {   # terminal
   local after; [ -n "$(box_text "$1")" ] || return 1
   "$HC" keys "$1" x >/dev/null 2>&1; sleep 0.5; after=$(box_text "$1"); "$HC" keys "$1" backspace >/dev/null 2>&1
   [ "$after" != "x" ]
+}
+
+# The same two questions for Codex and Antigravity. Unsent text: type a letter, compare the screens, take it back.
+box_empty() {   # terminal
+  local a b; a=$("$HC" read "$1" 2>/dev/null)
+  "$HC" keys "$1" x >/dev/null 2>&1; sleep 0.5; b=$("$HC" read "$1" 2>/dev/null); "$HC" keys "$1" backspace >/dev/null 2>&1
+  [ "$(jq -n --arg a "$a" --arg b "$b" '[$a, $b]' | jq -f "$HERE/probe.jq" 2>/dev/null)" = true ]
+}
+clear_box() {   # terminal -> false: leave the agent alone for now
+  box_empty "$1" && { sleep 0.5; return 0; }
+  [ -n "${FORCE:-}" ] || { waiting "$1" "unsent text"; return 1; }
+  sleep 0.5; log "[$1] unsent text in the input box is dropped"
+  "$HC" keys "$1" ctrl+c >/dev/null 2>&1; sleep 1
+}
+# --image belongs to the first prompt, --worktree would make another checkout
+CX_DROP='["--last","--all","--include-non-interactive","-i","--image","--worktree"]'
+cx_resume_cmd() {   # info-json sid (may be empty) supports-no-daemon
+  local flags cmd; flags=$("$CODEX" --help 2>/dev/null | jq -R -s -c -f "$HERE/codex-flags.jq" 2>/dev/null); [ -n "$flags" ] || flags="{}"
+  cmd=$(jq -r --arg sid "" --argjson flags "$flags" --argjson spec "$(jq -cn --arg s "${2:---last}" --argjson d "$CX_DROP" '{cmd:["codex","resume",$s], drop:$d}')" \
+    -f "$HERE/resume-args.jq" <<<"$1")
+  [ -n "$cmd" ] || return 1
+  [ -n "$3" ] && [[ "$cmd" != *"'--no-daemon'"* ]] && cmd="$cmd --no-daemon"
+  echo "$cmd"
+}
+# flags as in Antigravity's CLI reference; prompts and everything that picks a conversation or project anew are left out
+AG_FLAGS='{"--mode":"one","--model":"one","--effort":"one","--agent":"one","--add-dir":"one","--settings":"one","--project":"one","--log-file":"one",
+  "-c":"bool","--continue":"bool","--conversation":"one","-r":"opt","--resume":"opt","-i":"one","--prompt-interactive":"one","--new-project":"bool",
+  "--sandbox":"bool","--dangerously-skip-permissions":"bool","--remote-control":"bool","--server":"bool","--no-server":"bool","--remote-agent":"bool","--disable-slash-commands":"bool"}'
+AG_DROP='["-c","--continue","--conversation","-r","--resume","-i","--prompt-interactive","--new-project"]'
+ag_resume_cmd() {   # info-json sid
+  jq -r --arg sid "" --argjson flags "$AG_FLAGS" --argjson spec "$(jq -cn --arg s "$2" --argjson d "$AG_DROP" '{cmd:["agy","--conversation",$s], drop:$d}')" \
+    -f "$HERE/resume-args.jq" <<<"$1"
 }
 
 restart_one() {   # terminal pid
@@ -250,7 +333,7 @@ restart_one() {   # terminal pid
 }
 
 cx_restart_one() {   # terminal pid
-  local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd
+  local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd nd=""
   local tl="$LOCK.$t"
   mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
   trap 'rmdir "'"$tl"'" 2>/dev/null; trap - RETURN' RETURN
@@ -259,7 +342,11 @@ cx_restart_one() {   # terminal pid
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   sid=$(cx_session "$pid"); cwd=$(cx_cwd "$pid")
-  if [ -n "$sid" ]; then cmd="codex resume $sid"; else cmd="codex resume --last"; fi
+  # without the shared daemon, as Herdr starts Codex (a daemon would stop with the first terminal)
+  "$CODEX" --help 2>/dev/null | grep -q -- '--no-daemon' && nd=1
+  cmd=$(cx_resume_cmd "$info" "$sid" "$nd") || { log "[$t] could not build the resume command, retry later"; return 1; }
+  cmd="$(cx_env "$pid")$cmd"
+  clear_box "$t" || return 1
   log "[$t] codex /quit (session ${sid:-unknown})"
   "$HC" send "$t" "/quit" >/dev/null 2>&1 || { log "[$t] could not send /quit, retry later"; return 1; }
   for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
@@ -270,6 +357,36 @@ cx_restart_one() {   # terminal pid
   if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: codex did not exit"; return 1; fi
   sleep 1
   if [[ "$argv0" =~ (^|/)codex(\.js)?$ ]] || ! is_live "$t"; then
+    "$HC" run --bg --keep --no-parent ${cwd:+--cwd "$cwd"} \
+      ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} -- bash -lc "$cmd" >/dev/null
+    log "[$t] reopened in a new pane: $cmd"
+  else
+    "$HC" send "$t" "${cwd:+cd $(printf %q "$cwd") && }$cmd" >/dev/null
+    log "[$t] OK: $cmd"
+  fi
+}
+
+ag_restart_one() {   # terminal pid
+  local t=$1 pid=$2 info argv0 space tab sid cwd cmd st
+  local tl="$LOCK.$t"
+  mkdir "$tl" 2>/dev/null || { [ -n "$(find "$tl" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$tl" && mkdir "$tl"; } || return 1
+  trap 'rmdir "'"$tl"'" 2>/dev/null; trap - RETURN' RETURN
+  kill -0 "$pid" 2>/dev/null || { log "[$t] already exited, skip"; return 0; }
+  sid=$(ag_snap "$pid" | jq -r '.conversation_id // empty'); cwd=$(cx_cwd "$pid")
+  # the id is typed into a shell: only an id may pass
+  [[ "$sid" =~ ^[A-Za-z0-9-]+$ ]] || { log "[$t] skip: no conversation known for agy (its statusLine is not set, or nothing was asked yet)"; return 0; }
+  st=$(ag_state "$pid")
+  [ "$st" = idle ] || [ -n "${FORCE:-}" ] || { waiting "$t" "$st"; return 1; }
+  info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
+  space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
+  cmd=$(ag_resume_cmd "$info" "$sid"); [ -n "$cmd" ] || { log "[$t] could not build the resume command, retry later"; return 1; }
+  clear_box "$t" || return 1
+  log "[$t] agy /exit (conversation $sid)"
+  "$HC" send "$t" "/exit" >/dev/null 2>&1 || { log "[$t] could not send /exit, retry later"; return 1; }
+  for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then log "[$t] FAILED: agy did not exit"; return 1; fi
+  sleep 1
+  if [[ "$argv0" =~ (^|/)agy$ ]] || ! is_live "$t"; then
     "$HC" run --bg --keep --no-parent ${cwd:+--cwd "$cwd"} \
       ${space:+--label herdr.space=$space} ${tab:+--label herdr.tab=$tab} -- bash -lc "$cmd" >/dev/null
     log "[$t] reopened in a new pane: $cmd"
@@ -300,6 +417,15 @@ cmd_run() {
       log "codex installed now: $(cx_installed)"
     fi
   fi
+  if [ -n "$AGY" ] && [ "${1:-}" != "--no-update" ]; then
+    local ai al; ai=$(ag_installed); al=$(ag_latest || true)
+    if [ -n "$ai" ] && [ -n "$al" ] && ver_lt "$ai" "$al"; then
+      log "agy update $ai -> $al"
+      "$AGY" update </dev/null 2>&1 | tail -3 | tee -a "$LOG"
+      log "agy installed now: $(ag_installed)"
+    fi
+  fi
+  local agi; agi=$(ag_installed)
   # restart only sessions older than the installed version; repeat until none is left
   for _ in $(seq 1 360); do
     local pending=0
@@ -314,6 +440,11 @@ cmd_run() {
       cx_outdated "$pid" || continue
       cx_restart_one "$t" "$pid" || pending=1
     done < <(herdr_codex)
+    while read -r t pid; do
+      [ -z "$t" ] && continue
+      ag_old "$pid" "$agi" || continue
+      ag_restart_one "$t" "$pid" || pending=1
+    done < <(herdr_agy)
     [ $pending -eq 0 ] && break
     sleep 10
   done
@@ -417,7 +548,8 @@ case "${1:-status}" in
   restart) shift   # restart <terminal> [--force]: one agent now; --force does not wait for idle
     [ "${2:-}" = "--force" ] && { FORCE=1; log "[$1] restart now (requested; its background tasks stop)"; }
     pid=$("$HC" get "$1" --json | jq -r .foreground.pid)
-    if [ -n "$(find_sess "$pid")" ]; then restart_one "$1" "$pid"; else cx_restart_one "$1" "$pid"; fi ;;
+    if [ -n "$(find_sess "$pid")" ]; then restart_one "$1" "$pid"
+    elif herdr_agy | grep -qx "$1 $pid"; then ag_restart_one "$1" "$pid"; else cx_restart_one "$1" "$pid"; fi ;;
   stop) p=$(running_pid)   # stop a running "run" (waiting agents are left as they are)
     [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }
     rm -f "$LOCK"; log "stopped by request; agents still waiting were left as they are"; log "=== done ===" ;;
