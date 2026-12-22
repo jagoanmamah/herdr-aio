@@ -160,6 +160,9 @@ so rename them there.
   conversation stay; continue in one of them only. The first message there reads the whole conversation again. Project memory is
   kept per account, so the moved agent is pointed to the memory of the account it came from. claude.ai connectors are
   those of the new account. Check your organization's policy before moving work between accounts.
+- **Context warning** (Claude): a notification before Claude Code summarizes a conversation by itself, also while another tab
+  is shown; click it to go to the agent. It comes at 80% of the context, and for an idle agent with more than 200k tokens
+  about 45 minutes after its last reply, as Claude Code usually summarizes those just before the hour is over.
 - Colors: green below 60%, yellow from 60%, red from 85%. A window past its reset shows `—` until the next reply; numbers
   older than 10 minutes show their age ("as of 20 h ago").
 - **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),

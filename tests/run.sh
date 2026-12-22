@@ -211,6 +211,7 @@ cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$T
 cp aio-usage/quota.js "$TMP/quota.mjs"; cp ../tests/quota.mjs "$TMP/q.mjs"
 node "$TMP/q.mjs" || fails=$((fails + 1))
 mkdir "$TMP/mv"; cp aio-usage/*.js "$TMP/mv/"; node ../tests/move.mjs "$TMP/mv" || fails=$((fails + 1))
+mkdir "$TMP/cw"; cp aio-usage/*.js "$TMP/cw/"; node ../tests/context.mjs "$TMP/cw" || fails=$((fails + 1))
 mkdir "$TMP/pr" "$TMP/pa"; cp aio-repos/*.js "$TMP/pr/"; cp aio-accounts/*.js "$TMP/pa/"; node ../tests/panels.mjs "$TMP/pr" "$TMP/pa" || fails=$((fails + 1))
 note() { jq -c --arg m /m --arg file "from file" -f aio-update/moved-note.jq <<<"$1" | jq -c 'map(gsub("This conversation was moved[^\\n]*"; "NOTE"))'; }
 is "moved note: added" '["claude","--append-system-prompt","NOTE"]' "$(note '["claude"]')"

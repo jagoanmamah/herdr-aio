@@ -6,6 +6,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, run, theme, appHome, home, shared, setShared, checking, window, layout, focused, notify } from "herdr";
 import { priceOf } from "./prices.js";
+import { contextWarnings } from "./context.js";
 import { afterTry } from "./move.js";
 import { WARN_AT, used, best, nextFree, warnings, ctxLimit } from "./quota.js";
 
@@ -74,6 +75,8 @@ const TEXT = {
     moveErr: { timeout: "It was still busy after 30 minutes.", draft: "The agent has unsent text: send or clear it first.", no_messages: "Nothing to move yet: this agent has no messages.", not_logged_in: "That account is not logged in.",
       no_agent: "No Claude agent found in this tab.", no_account: "That account was not found.", failed: "Could not copy the conversation. Nothing was changed." },
     most: "most quota left", newAgent: "+ Agent", sugg: (n, p) => `Most quota left: ${n} (${p}% free)`,
+    ctxFull: (n, p) => `${n}: context ${p}% full`, ctxFullBody: "Claude Code will soon summarize this conversation by itself, and details can get lost. Have the agent write down what matters, or go on in a new one.",
+    ctxIdle: (n) => `${n}: may be summarized in about 10 minutes`, ctxIdleBody: (k) => `It has been idle for 45 minutes with ${k} of context. Reply before then if you still need the details.`,
     warnTitle: (n, w, p) => `${n}: ${w} quota ${p}% used`, warnReset: (r) => `Resets ${r}.`, warnW: { five_hour: "5-hour", seven_day: "weekly" },
     warnGo: (n, p) => `Click: agent on ${n} (${p}% free)`, warnNone: "No other account has quota left.", nextUp: (n, r) => `Others are used up; first back: ${n}, ${r}`,
     ago: (m) => m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`,
@@ -104,6 +107,8 @@ const TEXT = {
     moveErr: { timeout: "Masih sibuk setelah 30 menit.", draft: "Ada teks yang belum dikirim: kirim atau hapus dulu.", no_messages: "Belum ada yang dipindahkan: agent ini belum punya pesan.", not_logged_in: "Akun itu belum login.",
       no_agent: "Tidak ada agent Claude di tab ini.", no_account: "Akun itu tidak ditemukan.", failed: "Percakapan gagal disalin. Tidak ada yang berubah." },
     most: "sisa terbanyak", newAgent: "+ Agent", sugg: (n, p) => `Sisa kuota terbanyak: ${n} (${p}%)`,
+    ctxFull: (n, p) => `${n}: konteks terisi ${p}%`, ctxFullBody: "Claude Code akan segera meringkas percakapan ini sendiri, dan detailnya bisa hilang. Minta agent mencatat hal penting, atau lanjutkan di agent baru.",
+    ctxIdle: (n) => `${n}: bisa diringkas sekitar 10 menit lagi`, ctxIdleBody: (k) => `Sudah 45 menit menganggur dengan konteks ${k}. Balas sebelum itu kalau detailnya masih diperlukan.`,
     warnTitle: (n, w, p) => `${n}: kuota ${w} terpakai ${p}%`, warnReset: (r) => `Reset ${r}.`, warnW: { five_hour: "5 jam", seven_day: "mingguan" },
     warnGo: (n, p) => `Klik: agent di ${n} (sisa ${p}%)`, warnNone: "Tidak ada akun lain yang masih punya kuota.", nextUp: (n, r) => `Akun lain habis; paling cepat pulih ${n}, ${r}`,
     ago: (m) => m < 60 ? `${m} mnt lalu` : m < 1440 ? `${Math.floor(m / 60)} jam lalu` : `${Math.floor(m / 1440)} hr lalu`,
@@ -233,6 +238,22 @@ export default class ClaudeUsage extends View {
         .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { this.move = null; cx.notify(); }).child(failed ? T.close : T.cancel)))];
   }
 
+  // a toast before Claude Code summarizes a conversation by itself (rules in context.js)
+  checkContext(d) {
+    const T = this.T(), byAddress = new Map(agents().map((a) => [a.address, a]));
+    const list = (d.sessions ?? []).filter((s) => byAddress.has(s.terminal)).map((s) => {
+      const a = byAddress.get(s.terminal);
+      return { ...s, id: s.sessionId, status: a.status, since: a.since, name: a.pane_name ?? a.tab_name };
+    });
+    const before = shared("aio.ctxWarned") ?? {}, r = contextWarnings(list, before, d.now * 1000);
+    for (const w of r.list) {
+      const s = list.find((x) => x.id === w.id), idle = w.kind === "idle";
+      notify({ title: idle ? T.ctxIdle(s.name) : T.ctxFull(s.name, Math.round(s.pct)), body: idle ? T.ctxIdleBody(fmtTok(s.tokens)) : T.ctxFullBody,
+        level: "warning", timeout: 20000, action: { name: "pane.focus", args: { terminal: s.terminal } } });
+    }
+    if (JSON.stringify(r.warned) !== JSON.stringify(before)) setShared("aio.ctxWarned", r.warned);
+  }
+
   // a toast when an account in use passes WARN_AT, with the account that has the most left
   checkQuota(cx) {
     if (this.quotaLoading) return;
@@ -241,6 +262,7 @@ export default class ClaudeUsage extends View {
       try {
         const d = JSON.parse((await exec(script(), ["limits"], { timeout: 30000 })).stdout);
         const before = shared("aio.quotaWarned") ?? {}, T = this.T();
+        this.checkContext(d);
         // Claude and Codex have quotas of their own, also under one email: keep their logins apart
         const codex = (d.codexAccounts ?? []).map((a) => ({ ...a, email: a.email ? `codex:${a.email}` : null }));
         const r = warnings([...(d.accounts ?? []), ...codex], before, d.now);
