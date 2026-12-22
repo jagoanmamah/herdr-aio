@@ -121,7 +121,7 @@ so rename them there.
 - **Update & restart all**: `claude update` / `codex update` when needed (when Codex is installed more than once,
   e.g. nvm and Homebrew, every install is listed and updated with the npm next to it), then for each agent:
   wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
-  `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (or `--last` in the same folder).
+  `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (left alone when its session cannot be told for sure).
   Working agents are never interrupted. It runs in the background; the dialog can be closed.
 - An agent with unsent text in its input box is waited for; send or clear the text, or press **Restart now** (drops it).
 - Agents of another account are resumed with the same `CLAUDE_CONFIG_DIR` / `CODEX_HOME`.
@@ -142,6 +142,8 @@ so rename them there.
 
 ## aio-usage — Usage tab
 
+- **Claude | Codex | Antigravity** at the top picks whose limits and agents are shown. It follows the agent you open; a
+  choice by hand stays until you open another agent. MCP servers and plugins are shown for Claude only.
 - **Plan limits**: 5-hour and weekly use with reset time, per Claude account and for Codex, with the email of the
   login they belong to. With several accounts in use, the account of the agent you're looking at comes first,
   marked "this agent"; an account whose agents haven't had a reply yet says so. After `/login` with another account the old numbers are dropped; the new account's
@@ -182,7 +184,9 @@ Several Claude Code accounts side by side. Each account is its own `CLAUDE_CONFI
 (`~/.claude-accounts/<name>`) with its own login, sessions and history; the normal `~/.claude` is `default`.
 Agents of different accounts run at the same time, each on its own plan limits.
 
-- **+ Account** (header): choose Claude or Codex (when Codex is installed) and type a name. For Claude: the folder is created and a tab opens with Claude in that account: type `/login`.
+- **Claude | Codex | Antigravity** at the top picks whose accounts are shown; **+ Account** and **+ Agent** act on it.
+  A provider that is not installed shows its install command to copy.
+- **+ Account**: type a name. For Claude: the folder is created and a tab opens with Claude in that account: type `/login`.
   With "reuse settings" on, the new account gets `settings.json` (statusLine, enabled plugins), user MCP servers,
   and links to `CLAUDE.md`, skills, agents, commands and plugins of the main account. Login and history are
   never copied. claude.ai connectors (Drive, Gmail, ...) belong to each account and are connected again there.
@@ -193,7 +197,7 @@ Agents of different accounts run at the same time, each on its own plan limits.
 - Tabs opened this way are named after the session's topic: `<topic> · <account>`. A name you type yourself stays.
 - Hover an account for *Make default*, *Rename* and *Remove* (removing only takes it off the list; the folder stays).
   The main account (`~/.claude`) can be renamed too, e.g. after its email; type `default` to get the old name back.
-- **Codex** has its own section with the same buttons: each account is a `CODEX_HOME` folder (`~/.codex-accounts/<name>`,
+- **Codex** has the same buttons: each account is a `CODEX_HOME` folder (`~/.codex-accounts/<name>`,
   the normal `~/.codex` is `default`); Codex asks for the login when it opens. "Reuse" copies `config.toml` and links
   `AGENTS.md`, prompts, rules and your skills. Codex tabs keep the name `codex · <account>`.
 - **Antigravity** keeps one login in the system keychain, so it has one card: login, agents, **+ Agent**, and **Connect**

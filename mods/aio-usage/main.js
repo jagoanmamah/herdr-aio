@@ -6,9 +6,10 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, run, theme, appHome, home, shared, setShared, checking, window, layout, focused, notify } from "herdr";
 import { priceOf } from "./prices.js";
-import { WARN_AT, used, best, nextFree, warnings } from "./quota.js";
+import { WARN_AT, used, best, nextFree, warnings, ctxLimit } from "./quota.js";
 
 const NAME = "aio-usage";
+const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["agy", "Antigravity"]];
 const STALE_MIN = 10;  // plan limits older than this show their age
 const script = () => `${appHome()}/mods/${NAME}/usage.sh`;
 const mcpScript = () => `${appHome()}/mods/${NAME}/mcp.sh`;
@@ -53,12 +54,13 @@ const TEXT = {
     tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", noData: "no reply yet",
     estimated: "≈ list price", days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     hint: "Click an agent to open it. Cost is an estimate at API list price, not your bill.",
-    agNoLine: "Numbers need Antigravity's statusLine: Accounts tab, Connect.", mcp: "MCP servers · Claude", mcpActive: (a, n) => `${a} active / ${n}`, mcpChecking: "checking…", checkFailed: "Check failed; trying again in a few minutes.", noAgent: "No Claude agent running.",
+    notInstalled: (n) => `${n} is not installed on this Mac. See the Accounts tab.`, notLogged: "Not logged in. Log in from the Accounts tab.",
+    noAgents: (n) => `No ${n} agent running.`, afterReply: "Limits show after its first reply.", agNoLine: "Numbers need Antigravity's statusLine: Accounts tab, Connect.", mcp: "MCP servers", mcpActive: (a, n) => `${a} active / ${n}`, mcpChecking: "checking…", checkFailed: "Check failed; trying again in a few minutes.", noAgent: "No Claude agent running.",
     mcpGroups: { connected: "Active", failed: "Failed", auth: "Needs login", disabled: "Disabled", unknown: "Unknown" },
     kinds: { connector: "claude.ai", remote: "remote", local: "local" },
     mcpChecked: (m) => m < 1 ? "checked just now" : `checked ${m} min ago`,
     mcpNote: "As a new Claude session in this folder would see them. Running sessions keep what they loaded at start.",
-    plugins: "Plugins · Claude", plInstalled: "Installed", plBuiltin: "Built-in", plOn: "on", plOff: "off", plLocked: "locked by your organization",
+    plugins: "Plugins", plInstalled: "Installed", plBuiltin: "Built-in", plOn: "on", plOff: "off", plLocked: "locked by your organization",
     plCount: (on, n) => `${on} on / ${n}`,
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
     left: (d, h) => d > 0 ? `${d}d ${h}h left` : `${h}h left`,
@@ -66,6 +68,7 @@ const TEXT = {
     most: "most quota left", newAgent: "+ Agent", sugg: (n, p) => `Most quota left: ${n} (${p}% free)`,
     warnTitle: (n, w, p) => `${n}: ${w} quota ${p}% used`, warnReset: (r) => `Resets ${r}.`, warnW: { five_hour: "5-hour", seven_day: "weekly" },
     warnGo: (n, p) => `Click: agent on ${n} (${p}% free)`, warnNone: "No other account has quota left.", nextUp: (n, r) => `Others are used up; first back: ${n}, ${r}`,
+    ago: (m) => m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`,
     asOf: (m) => `as of ${m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`} ago`,
   },
   id: {
@@ -75,12 +78,13 @@ const TEXT = {
     tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", noData: "belum ada balasan",
     estimated: "≈ harga API", days: ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"],
     hint: "Klik agent untuk membukanya. Biaya = perkiraan harga API, bukan tagihan.",
-    agNoLine: "Angka butuh statusLine Antigravity: tab Accounts, Sambungkan.", mcp: "Server MCP · Claude", mcpActive: (a, n) => `${a} aktif / ${n}`, mcpChecking: "memeriksa…", checkFailed: "Gagal dicek; dicoba lagi beberapa menit lagi.", noAgent: "Tidak ada agent Claude yang berjalan.",
+    notInstalled: (n) => `${n} belum terpasang di Mac ini. Lihat tab Akun.`, notLogged: "Belum login. Login lewat tab Akun.",
+    noAgents: (n) => `Tidak ada agent ${n} yang berjalan.`, afterReply: "Kuota tampil setelah balasan pertama.", agNoLine: "Angka butuh statusLine Antigravity: tab Accounts, Sambungkan.", mcp: "Server MCP", mcpActive: (a, n) => `${a} aktif / ${n}`, mcpChecking: "memeriksa…", checkFailed: "Gagal dicek; dicoba lagi beberapa menit lagi.", noAgent: "Tidak ada agent Claude yang berjalan.",
     mcpGroups: { connected: "Aktif", failed: "Gagal", auth: "Perlu login", disabled: "Nonaktif", unknown: "Tidak diketahui" },
     kinds: { connector: "claude.ai", remote: "remote", local: "lokal" },
     mcpChecked: (m) => m < 1 ? "dicek barusan" : `dicek ${m} menit lalu`,
     mcpNote: "Sesuai yang dilihat sesi Claude baru di folder ini. Sesi yang sudah berjalan memakai yang dimuat saat dibuka.",
-    plugins: "Plugin · Claude", plInstalled: "Terpasang", plBuiltin: "Bawaan", plOn: "aktif", plOff: "mati", plLocked: "dikunci organisasi",
+    plugins: "Plugin", plInstalled: "Terpasang", plBuiltin: "Bawaan", plOn: "aktif", plOff: "mati", plLocked: "dikunci organisasi",
     plCount: (on, n) => `${on} aktif / ${n}`,
     noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
     left: (d, h) => d > 0 ? `sisa ${d} hari ${h} jam` : `sisa ${h} jam`,
@@ -88,6 +92,7 @@ const TEXT = {
     most: "sisa terbanyak", newAgent: "+ Agent", sugg: (n, p) => `Sisa kuota terbanyak: ${n} (${p}%)`,
     warnTitle: (n, w, p) => `${n}: kuota ${w} terpakai ${p}%`, warnReset: (r) => `Reset ${r}.`, warnW: { five_hour: "5 jam", seven_day: "mingguan" },
     warnGo: (n, p) => `Klik: agent di ${n} (sisa ${p}%)`, warnNone: "Tidak ada akun lain yang masih punya kuota.", nextUp: (n, r) => `Akun lain habis; paling cepat pulih ${n}, ${r}`,
+    ago: (m) => m < 60 ? `${m} mnt lalu` : m < 1440 ? `${Math.floor(m / 60)} jam lalu` : `${Math.floor(m / 1440)} hr lalu`,
     asOf: (m) => `data ${m < 60 ? `${m} menit` : m < 1440 ? `${Math.floor(m / 60)} jam` : `${Math.floor(m / 1440)} hari`} lalu`,
   },
 };
@@ -99,6 +104,7 @@ const pad = (n) => String(n).padStart(2, "0");
 export default class ClaudeUsage extends View {
   init(_props, cx) {
     this.data = null;
+    this.prov = "claude"; this.provFor = null;   // shown provider, and the agent it was last matched to
     this.error = null;
     this.mcp = { data: {}, at: {}, failed: {}, loading: null };       // data, at, failed: per "account|folder"
     this.plugins = { data: {}, at: {}, failed: {}, loading: null };
@@ -113,8 +119,8 @@ export default class ClaudeUsage extends View {
     this.tickAt = Date.now();
     cx.timer.every(3000, (cx) => {
       if (window()?.visible === false || !onScreen(NAME)) return;
-      this.refreshMcp(cx);       // both only run when due, or when you move to an agent not checked yet
-      this.refreshPlugins(cx);
+      if (this.prov === "claude") this.refreshMcp(cx);       // both only run when due, or when you move to an agent not checked yet
+      if (this.prov === "claude") this.refreshPlugins(cx);
       if (Date.now() - this.tickAt < REFRESH_EVERY) return;
       this.tickAt = Date.now();
       this.refresh(cx);
@@ -307,6 +313,7 @@ export default class ClaudeUsage extends View {
 
   // one account on one line: name, "most quota left", 5-hour and weekly use
   accountRow(t, x, open, isTop, now) {
+    const at = x.rateLimits?.limits_at, mins = at ? Math.floor((now - at) / 60) : 0;
     const T = this.T(), pct = (w) => {
       const p = used(w, now);
       return div().flex_none().w(34).flex().justify_end().text_color(p == null ? t.dim : this.quotaColor(p)).child(p == null ? "—" : `${Math.round(p)}%`);
@@ -317,7 +324,29 @@ export default class ClaudeUsage extends View {
       .child(div().flex_none().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(this.labelOf(x)))
       .when(isTop, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(9.5).text_color("#22c55e").child(T.most)))
+      .when(mins >= STALE_MIN, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).tooltip(T.asOf(mins)).child(T.ago(mins))))
       .child(pct(x.rateLimits?.five_hour)).child(pct(x.rateLimits?.seven_day));
+  }
+
+  // the provider switch: always all three, so one that is not set up yet can be found; counts: {claude, codex, agy}
+  providerTabs(t, counts) {
+    return h_flex().id("cu-prov").flex_none().mx(10).mb(8).p(3).gap(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .children(PROVIDERS.map(([kind, label]) => h_flex().id(`cu-prov-${kind}`).flex_1().min_w(0).py(4).gap(5).rounded(6).items_center().justify_center()
+        .text_size(11.5).cursor_pointer()
+        .when(this.prov === kind, (el) => el.bg(t.selected).text_color(t.foreground).font_semibold())
+        .when(this.prov !== kind, (el) => el.text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => { this.pickProvider(kind); cx.notify(); })
+        .child(div().truncate().child(label))
+        .when(counts[kind] > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.muted).child(`${counts[kind]}`)))));
+  }
+
+  pickProvider(kind) { this.prov = kind; }
+  // opening an agent shows its provider; a choice made by hand stays until you open another agent
+  followFocus() {
+    const addr = agents().find((a) => a.focused)?.address, d = this.data;
+    if (!addr || !d || addr === this.provFor) return;
+    const kind = [["claude", d.sessions], ["codex", d.codex], ["agy", d.agy]].find(([, l]) => (l ?? []).some((x) => x.terminal === addr))?.[0];
+    if (kind) { this.prov = kind; this.provFor = addr; }
   }
 
   planCard(t) {
@@ -332,14 +361,35 @@ export default class ClaudeUsage extends View {
       .child(div().text_size(10.5).text_color(t.dim).child(expired(w) ? T.expired : w?.resets_at
         ? `${T.resets} ${this.resetText(w.resets_at)}${showLeft && this.leftText(w.resets_at) ? ` · ${this.leftText(w.resets_at)}` : ""}`
         : ""));
-    // Codex accounts with numbers or a running agent, and Antigravity's one login
-    const cx = (this.data?.codexAccounts ?? []).filter((x) => x.rateLimits || (this.data?.codex ?? []).some((c) => c.account === x.name));
-    const ag = this.data?.agyAccount, others = cx.length > 0 || Boolean(ag);
     const sub = (label) => div().pt(2).text_size(10.5).font_semibold().text_color(t.dim).child(label);
     // the login these numbers belong to
     const who = (email) => div().mt(-6).text_size(10.5).text_color(t.dim).truncate().child(email ?? "");
     let card = v_flex().gap(10).p(12).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(T.plan.toUpperCase()));
+    const age = (x) => Math.floor((Date.now() / 1000 - (x.rateLimits.limits_at ?? Date.now() / 1000)) / 60);
+    const note = (text) => card.child(div().text_size(11.5).text_color(t.dim).child(text));
+    if (this.prov === "codex") {
+      const cx = this.data?.codexAccounts ?? [];
+      if (!cx.length) return note(this.data ? T.notInstalled("Codex") : T.mcpChecking);
+      for (const x of cx) {
+        if (cx.length > 1 || x.name !== "default") card = card.child(sub(this.labelOf(x).toUpperCase()));
+        if (x.email) card = card.child(who(x.email));
+        if (!x.rateLimits) { card = note(x.loggedIn ? T.afterReply : T.notLogged); continue; }
+        if (age(x) >= STALE_MIN) card = card.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(age(x))));
+        // some Codex plans have only one of the two windows
+        if (x.rateLimits.five_hour) card = card.child(line(T.h5, x.rateLimits.five_hour));
+        if (x.rateLimits.seven_day) card = card.child(line(T.d7, x.rateLimits.seven_day));
+      }
+      return card;
+    }
+    if (this.prov === "agy") {
+      const ag = this.data?.agyAccount;
+      if (!ag) return note(!this.data ? T.mcpChecking : this.data.installed?.agy ? T.agNoLine : T.notInstalled("Antigravity CLI"));
+      const mins = Math.floor((Date.now() / 1000 - ag.at) / 60);
+      card = card.child(who([ag.email, ag.plan].filter(Boolean).join(" · ")));
+      if (mins >= STALE_MIN) card = card.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(mins)));
+      return card.children(ag.quota.map((q) => line(q.id, q, true)));
+    }
     // Claude accounts (aio-accounts): every account that has limits or running agents; the account of the
     // agent you're looking at comes first and is marked, so its numbers are the ones on top
     const sessions = this.data?.sessions ?? [];
@@ -347,7 +397,6 @@ export default class ClaudeUsage extends View {
     let groups = (this.data?.accounts ?? []).filter((x) => x.rateLimits || sessions.some((y) => y.account === x.name));
     if (groups.length === 0 && this.data?.planAccount) groups = [this.data.planAccount];
     groups.sort((a, b) => (b.name === focusAcct) - (a.name === focusAcct));
-    const age = (x) => Math.floor((Date.now() / 1000 - (x.rateLimits.limits_at ?? Date.now() / 1000)) / 60);
     const limits = (el, x) => x.rateLimits
       ? el.when(age(x) >= STALE_MIN, (e) => e.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(age(x)))))
         .child(line(T.h5, x.rateLimits.five_hour)).child(line(T.d7, x.rateLimits.seven_day))
@@ -359,37 +408,23 @@ export default class ClaudeUsage extends View {
       for (const x of groups) {
         const mine = x === current, open = mine || this.planOpen[x.name];
         if (mine) card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(t.accent)
-          .child(`CLAUDE · ${this.labelOf(x).toUpperCase()} · ${T.thisAgent}`));
+          .child(`${this.labelOf(x).toUpperCase()} · ${T.thisAgent}`));
         else card = card.child(this.accountRow(t, x, open, x.name === top?.account.name, now));
         if (open) card = limits(card.child(who(x.email)), x);
         const worst = Math.max(used(x.rateLimits?.five_hour, now) ?? 0, used(x.rateLimits?.seven_day, now) ?? 0);
         if (mine && top && worst >= WARN_AT) card = card.child(h_flex().gap(6).items_center().text_size(11)
-          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(T.sugg(this.labelOf(top.account), Math.round(top.left))))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(T.sugg(this.labelOf(top.account), Math.round(top.left))
+            + (now - (top.account.rateLimits.limits_at ?? now) >= STALE_MIN * 60 ? ` · ${T.ago(Math.floor((now - top.account.rateLimits.limits_at) / 60))}` : "")))
           .child(div().id("cu-move").flex_none().px(7).py(2).rounded(5).cursor_pointer().bg(t.accent).text_color(t.accent_foreground)
             .hover((s) => s.opacity(0.85)).on_click(() => run("tab.new", this.agentTab(top.account))).child(T.newAgent)));
         else if (mine && later && worst >= WARN_AT) card = card.child(div().text_size(11).text_color(t.muted)
           .child(T.nextUp(this.labelOf(later.account), this.resetText(later.at))));
       }
     } else if (groups.length === 1) {
-      card = card.when(others, (el) => el.child(sub("CLAUDE"))).child(who(groups[0].email));
+      card = card.child(who(groups[0].email));
       card = limits(card, groups[0]);
     } else {
       card = card.child(div().text_size(11.5).text_color(t.dim).child(T.noPlan));
-    }
-    for (const x of cx) {
-      card = card.child(sub(cx.length > 1 || x.name !== "default" ? `CODEX · ${this.labelOf(x).toUpperCase()}` : "CODEX"));
-      if (x.email) card = card.child(who(x.email));
-      if (!x.rateLimits) { card = card.child(div().text_size(11.5).text_color(t.dim).child(T.noData)); continue; }
-      if (age(x) >= STALE_MIN) card = card.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(age(x))));
-      // some Codex plans have only one of the two windows
-      if (x.rateLimits.five_hour) card = card.child(line(T.h5, x.rateLimits.five_hour));
-      if (x.rateLimits.seven_day) card = card.child(line(T.d7, x.rateLimits.seven_day));
-    }
-    if (ag) {
-      const mins = Math.floor((Date.now() / 1000 - ag.at) / 60);
-      card = card.child(sub("ANTIGRAVITY")).child(who([ag.email, ag.plan].filter(Boolean).join(" · ")));
-      if (mins >= STALE_MIN) card = card.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(mins)));
-      card = card.children(ag.quota.map((q) => line(q.id, q, true)));
     }
     return card;
   }
@@ -403,6 +438,7 @@ export default class ClaudeUsage extends View {
     const ctxPct = sl?.ctxPct ?? null;
     const ctxTok = sl?.ctxTokens || s.context;
     const ctxSize = sl?.ctxSize ?? 1000000;
+    const limit = ctxLimit(ctxPct, ctxTok, ctxSize);
     const status = herdrAgent?.status ?? (s.status === "busy" ? "working" : "idle");
     const title = herdrAgent ? (herdrAgent.pane_name ?? herdrAgent.tab_name) : (s.name ?? s.sessionId.slice(0, 8));
     const where = (herdrAgent ? herdrAgent.space_name : (s.cwd ?? "").split("/").pop())
@@ -426,7 +462,7 @@ export default class ClaudeUsage extends View {
           .child(h_flex().text_size(11)
             .child(div().flex_1().text_color(t.muted).child(T.ctx))
             .child(div().text_color(t.foreground).child(
-              `${ctxPct != null ? Math.round(ctxPct) + "% · " : ""}${fmtTok(ctxTok)} / ${fmtTok(ctxSize)}`)))
+              `${ctxPct != null ? Math.round(ctxPct) + "% · " : ""}${fmtTok(ctxTok)}${limit ? ` / ${limit === ctxSize ? "" : "~"}${fmtTok(limit)}` : ""}`)))
           .child(this.bar(t, ctxPct ?? (ctxTok / ctxSize) * 100, 4))
           .child(h_flex().gap(6).text_size(11).text_color(t.muted)
             .child(div().child(`${fmtTok(tokens)} ${T.tok}`))
@@ -475,14 +511,17 @@ export default class ClaudeUsage extends View {
   render(cx) {
     const t = theme(), T = this.T(), d = this.data;
     const byAddr = Object.fromEntries(agents().map((a) => [a.address, a]));
-    const sessions = d?.sessions ?? [];
+    this.followFocus();
+    const prov = this.prov, provName = PROVIDERS.find(([k]) => k === prov)[1];
+    const sessions = prov === "claude" ? d?.sessions ?? [] : [];
     const inHerdr = sessions.filter((s) => s.terminal && byAddr[s.terminal]);
     const outside = sessions.filter((s) => !(s.terminal && byAddr[s.terminal]));
     const totalCost = sessions.reduce((n, s) => {
       const all = [...(s.byModel ?? []), ...(s.subagents ?? [])];
       return n + (s.statusline?.cost ?? usageCost(all).usd);
-    }, 0) + (d?.agy ?? []).reduce((n, c) => n + (c.cost ?? 0), 0);
-    const codex = [...(d?.codex ?? []), ...(d?.agy ?? [])];   // both are drawn by codexCard
+    }, 0) + (prov === "agy" ? d?.agy ?? [] : []).reduce((n, c) => n + (c.cost ?? 0), 0);
+    const codex = prov === "claude" ? [] : d?.[prov] ?? [];   // Codex and Antigravity are both drawn by codexCard
+    const none = sessions.length + codex.length === 0;
     const cxIn = codex.filter((c) => c.terminal && byAddr[c.terminal]);
     const cxOut = codex.filter((c) => !(c.terminal && byAddr[c.terminal]));
     const totalTok = sessions.reduce((n, s) => n + tokensOf([...(s.byModel ?? []), ...(s.subagents ?? [])]), 0)
@@ -495,20 +534,21 @@ export default class ClaudeUsage extends View {
         .child(div().flex_1().text_size(13).font_semibold().child(T.title2))
         .child(div().id("cu-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))
+      .child(this.providerTabs(t, { claude: d?.sessions?.length ?? 0, codex: d?.codex?.length ?? 0, agy: d?.agy?.length ?? 0 }))
       .child(v_flex().id("cu-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
         .child(this.planCard(t))
-        .child(h_flex().px(2).text_size(11).text_color(t.muted)
+        .when(!none, (el) => el.child(h_flex().px(2).text_size(11).text_color(t.muted)
           .child(div().flex_1().child(T.total))
-          .child(div().child(`${fmtTok(totalTok)} ${T.tok} · ${fmtUsd(totalCost)}`)))
+          .child(div().child(`${fmtTok(totalTok)} ${T.tok} · ${prov === "codex" ? T.noCost : fmtUsd(totalCost)}`))))
         .child(section(T.active(inHerdr.length + cxIn.length)))
+        .when(none && Boolean(d), (el) => el.child(div().px(2).text_size(11.5).text_color(t.dim).child(T.noAgents(provName))))
         .children(inHerdr.map((s) => this.agentCard(t, s, byAddr[s.terminal])))
         .children(cxIn.map((c) => this.codexCard(t, c, byAddr[c.terminal])))
         .when(outside.length + cxOut.length > 0, (el) => el.child(section(`${T.outside} (${outside.length + cxOut.length})`))
           .children(outside.map((s) => this.agentCard(t, s, null)))
           .children(cxOut.map((c) => this.codexCard(t, c, null))))
-        .child(div().pt(4).child(this.mcpCard(t)))
-        .child(this.pluginsCard(t))
-        .child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint)));
+        .when(prov === "claude", (el) => el.child(div().pt(4).child(this.mcpCard(t))).child(this.pluginsCard(t)))
+        .when(!none, (el) => el.child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint))));
   }
 }

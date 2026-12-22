@@ -40,6 +40,7 @@ const TEXT = {
     restartNowTip: "Restarts it now. Its background tasks (a dev server, a long command) stop and unsent text in its input box is lost.",
     why: (st) => st === "unsent text" ? "unsent text in its input box (send or clear it)" : st === "shell" ? "background task running" : st === "busy" ? "working" : st === "waiting" ? "waiting for your answer" : st,
     done: "Done. Every agent is back in its session on the new version.",
+    doneSome: (n) => `Finished, but ${n} agent(s) still run an old version (busy, unsent text or unknown session). Details below.`,
     recheck: "Check again", close: "Close",
     goUpdate: (v) => `Update to ${v}`, goRestart: (n) => `Restart ${n} agent(s)`, nothing: "Nothing to do",
     selfSummary: (i, r, u) => `AIO ${i || "?"} · latest ${r || "?"} · ${u ? "update available" : "up to date"}`,
@@ -80,6 +81,7 @@ const TEXT = {
     restartNowTip: "Restart sekarang juga. Tugas latar belakangnya (server dev, perintah panjang) ikut berhenti dan teks yang belum dikirim hilang.",
     why: (st) => st === "unsent text" ? "ada teks belum dikirim di kotak inputnya (kirim atau hapus)" : st === "shell" ? "ada tugas latar belakang" : st === "busy" ? "sedang bekerja" : st === "waiting" ? "menunggu jawaban Anda" : st,
     done: "Selesai. Semua agent sudah dilanjutkan dengan versi baru.",
+    doneSome: (n) => `Selesai, tapi ${n} agent masih versi lama (sibuk, ada teks belum dikirim, atau sesinya tidak dikenali). Rinciannya di bawah.`,
     recheck: "Cek ulang", close: "Tutup",
     goUpdate: (v) => `Update ke ${v}`, goRestart: (n) => `Restart ${n} agent`, nothing: "Tidak ada yang perlu",
     selfSummary: (i, r, u) => `AIO ${i || "?"} · terbaru ${r || "?"} · ${u ? "update tersedia" : "sudah terbaru"}`,
@@ -114,15 +116,18 @@ function analyse(s) {
   const stale = s.herdr.filter((a) => verLt(a.version, target));
   const cx = s.codex ?? null;
   const cxUpdate = Boolean(cx && verLt(cx.installed, cx.latest));
-  const cxStale = cx ? cx.herdr.filter((a) => a.outdated) : [];
+  const known = (a) => a.sessionId;   // without its session an agent cannot be resumed, so it is not offered
+  const cxStale = cx ? cx.herdr.filter((a) => a.outdated && known(a)) : [];
   // after a Codex update every running Codex is older than the new binary
-  const cxRestart = cxUpdate ? (cx?.herdr ?? []) : cxStale;
+  const cxRestart = cxUpdate ? cx.herdr.filter(known) : cxStale;
   const ag = s.agy ?? null;
   const agUpdate = Boolean(ag && verLt(ag.installed, ag.latest));
   const agStale = ag ? ag.herdr.filter((a) => a.sessionId && (agUpdate || a.outdated)) : [];
   const anyUpdate = needUpdate || cxUpdate || agUpdate;
   const restarts = (needUpdate ? s.herdr.filter((a) => verLt(a.version, s.latest)) : stale).length + cxRestart.length + agStale.length;
-  return { needUpdate, target, stale, cx, cxUpdate, cxStale, ag, agUpdate, agStale, anyUpdate, restarts, action: anyUpdate || restarts > 0 };
+  // every agent on an old version, also those AIO cannot restart
+  const old = stale.length + [...(cx?.herdr ?? []), ...(ag?.herdr ?? [])].filter((a) => a.outdated).length;
+  return { old, needUpdate, target, stale, cx, cxUpdate, cxStale, ag, agUpdate, agStale, anyUpdate, restarts, action: anyUpdate || restarts > 0 };
 }
 
 // agents the running update still waits for: "[tN] waiting: agent is X" with no later line saying it was handled
@@ -368,7 +373,8 @@ export default class ClaudeUpdate extends View {
       const lines = this.log.trim().split("\n").slice(-16).join("\n");
       const waits = this.running ? waitingFromLog(this.log) : [];
       body = v_flex().flex_1().min_h(0).gap(6)
-        .child(div().text_size(12).text_color(this.done ? t.done : t.working).child(this.done ? T.done : T.running))
+        .child(div().text_size(12).text_color(this.done && !a?.old ? t.done : t.working)
+          .child(!this.done ? T.running : a?.old ? T.doneSome(a.old) : T.done))
         .children(waits.map((w) => h_flex().gap(10).items_center().text_size(12)
           .child(div().w(70).text_color(t.dim).child(w.terminal))
           .child(div().flex_1().truncate().text_color(t.foreground).child(`${T.waitingFor}: ${T.why(w.state)}`))

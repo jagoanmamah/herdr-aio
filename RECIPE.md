@@ -64,7 +64,7 @@ clipboard* only; its list lives in Herdr's persisted shared state).
      without a shell, open a new kept terminal with the same `herdr.space`/`herdr.tab` labels;
   3. each outdated Codex: wait until idle (Herdr says idle/done, or its rollout file is quiet for 60 s),
      `/quit` (same fallback), then `codex resume <id>` (id from the open `rollout-*.jsonl` via `lsof`), or
-     `codex resume --last` in the same folder;
+     it is left alone when that id cannot be told for sure;
   4. repeat every 10 s until nothing is left, then log `=== done ===`.
 - The dialog polls `data/aio-update.log` every 3 s while running.
 

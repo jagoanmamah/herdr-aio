@@ -114,9 +114,10 @@ if command -v codex >/dev/null; then
   done
 fi
 # ---------- Antigravity CLI (optional): every running agy with the snapshot its statusLine wrote ----------
-ag="[]"; agacct=null
+ag="[]"; agacct=null; agin=false
 AGYC="$HOME/.gemini/antigravity-cli/statusline-cache"
 if PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null; then
+  agin=true
   AGTERMS=" $("$HC" ls --json 2>/dev/null | jq -r '.terminals[] | select(.state=="live") | .address' | while read -r t; do
       "$HC" get "$t" --json 2>/dev/null | jq -r --arg t "$t" \
         'select(.foreground.argv[0] // "" | test("(^|/)agy$")) | "\(.foreground.pid):\($t)"'
@@ -124,7 +125,9 @@ if PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null; then
   for pid in $(pgrep -x agy 2>/dev/null); do
     x="${AGTERMS##* $pid:}"; term=""; [ "$x" != "$AGTERMS" ] && term="${x%% *}"
     cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
-    u='{}'; for f in "$AGYC/$pid.json" ${term:+"$AGYC/$term.json"}; do [ -f "$f" ] && { u=$(jq -c -f "$HERE/agy-session.jq" "$f" 2>/dev/null || echo '{}'); break; }; done
+    # a snapshot from before this process started belongs to an earlier one with the same number
+    since=$(( $(date +%s) - 2 - $(ps -o etime= -p "$pid" 2>/dev/null | awk '{n=split($1,a,/[-:]/); s=0; m[1]=1; m[2]=60; m[3]=3600; m[4]=86400; for(i=n;i>0;i--) s+=a[i]*m[n-i+1]; print s+0}' | grep . || echo 0) ))
+    u='{}'; for f in "$AGYC/$pid.json" ${term:+"$AGYC/$term.json"}; do [ -f "$f" ] && [ "$(jq '.captured_at // 0' "$f" 2>/dev/null || echo 0)" -ge "$since" ] && { u=$(jq -c -f "$HERE/agy-session.jq" "$f" 2>/dev/null || echo '{}'); break; }; done
     # agy starts helper processes under the same name: only the ones in a terminal or with a snapshot are agents
     [ -z "$term" ] && [ "$u" = '{}' ] && continue
     ag=$(jq -c --argjson a "$ag" --argjson u "$u" --argjson pid "$pid" --arg term "$term" --arg cwd "$cwd" \
@@ -134,6 +137,6 @@ if PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null; then
     | jq -s -c 'sort_by(.captured_at) | (last | .email) as $e | map(select(.email == $e and (.quota | length) > 0)) | last
         | if . then {email, plan, quota, at: .captured_at} else null end' 2>/dev/null || echo null)
 fi
-jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxa "$cxaccts" --argjson ag "$ag" --argjson aga "${agacct:-null}" --argjson now "$(date +%s)" \
-  --argjson accts "$accts" --argjson a1 "${acct1:-null}" '{now: $now, rateLimits: $rl, planAccount: $a1, accounts: $accts, sessions: $s, codex: $cx, codexAccounts: $cxa, agy: $ag, agyAccount: $aga}'
+jq -n --argjson s "$out" --argjson rl "$rl" --argjson cx "$cx" --argjson cxa "$cxaccts" --argjson ag "$ag" --argjson aga "${agacct:-null}" --argjson now "$(date +%s)" --argjson agin "$agin" \
+  --argjson accts "$accts" --argjson a1 "${acct1:-null}" '{now: $now, rateLimits: $rl, planAccount: $a1, accounts: $accts, sessions: $s, codex: $cx, codexAccounts: $cxa, agy: $ag, agyAccount: $aga, installed: {codex: (($cxa | length) > 0), agy: $agin}}'
 

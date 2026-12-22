@@ -9,6 +9,8 @@ import { exec, run, theme, appHome, home, shared, checking, window, layout, focu
 import { planTab } from "./tab-names.js";
 
 const NAME = "aio-accounts";
+const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["agy", "Antigravity"]];
+const INSTALL = { codex: "npm install -g @openai/codex", agy: "curl -fsSL https://antigravity.google/cli/install.sh | bash" };
 const CONFIRM_MS = 6000;
 const script = () => `${appHome()}/mods/${NAME}/accounts.sh`;
 const file = () => `${appHome()}/data/aio-accounts.json`;
@@ -31,7 +33,7 @@ function onScreen(mod) {
 
 const TEXT = {
   en: {
-    title: "Agent accounts", provider: "Account for", add: "+ Account",
+    title: "Agent accounts", asOf: (m) => `limits as of ${m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`} ago`, notInstalled: (n) => `${n} is not installed on this Mac. Run this in a terminal:`, copy: "Copy command", copied: "Copied ✓", add: "+ Account",
     cxMain: "main (~/.codex)", cxShare: "Reuse config, AGENTS.md, prompts and skills of the main Codex account",
     agLogin: "The login shows after its first start with the statusLine.", agOther: "Antigravity has another statusLine; AIO leaves it alone, so status and quota stay unknown.",
     agConnect: "Connect", agNeed: "Status, quota and restart need a statusLine.", agOne: "Antigravity keeps one login on this Mac.", newAgent: "+ Agent", login: "Log in", notLogged: "not logged in",
@@ -44,7 +46,7 @@ const TEXT = {
     main: "main (~/.claude)",
   },
   id: {
-    title: "Akun agent", provider: "Akun untuk", add: "+ Akun",
+    title: "Akun agent", asOf: (m) => `kuota per ${m < 60 ? `${m} menit` : m < 1440 ? `${Math.floor(m / 60)} jam` : `${Math.floor(m / 1440)} hari`} lalu`, notInstalled: (n) => `${n} belum terpasang di Mac ini. Jalankan ini di terminal:`, copy: "Salin perintah", copied: "Tersalin ✓", add: "+ Akun",
     cxMain: "utama (~/.codex)", cxShare: "Pakai config, AGENTS.md, prompt dan skill dari akun Codex utama",
     agLogin: "Login tampil setelah dibuka pertama kali dengan statusLine.", agOther: "Antigravity memakai statusLine lain; AIO tidak mengubahnya, jadi status dan kuota tidak diketahui.",
     agConnect: "Sambungkan", agNeed: "Status, kuota dan restart butuh statusLine.", agOne: "Antigravity hanya menyimpan satu login di Mac ini.", newAgent: "+ Agent", login: "Login", notLogged: "belum login",
@@ -63,6 +65,7 @@ export default class AioAccounts extends View {
     this.cfg = { accounts: [], defaultAccount: "default", share: true };
     this.cfgText = null;
     this.status = null;
+    this.prov = "claude";      // shown provider
     this.form = null;          // { mode: "add" | "rename", target, error }
     this.confirm = null;       // account name waiting for a second click on Remove
     this.hover = null;
@@ -164,9 +167,8 @@ export default class AioAccounts extends View {
     run("tab.new", { name: label ?? (kind === "agy" ? "antigravity" : `${kind} · ${this.label(name, kind)}`), folder, argv });
   }
 
-  // pick: opened from the header, where the form also asks which provider the account is for
-  startForm(mode, target, kind = "claude", pick = false) {
-    this.form = { mode, target, kind, pick, error: null };
+  startForm(mode, target, kind = "claude") {
+    this.form = { mode, target, kind, error: null };
     this.input.set_value(mode === "rename" ? this.label(target, kind) : "");
     this.input.focus();
   }
@@ -265,6 +267,7 @@ export default class AioAccounts extends View {
   accountCard(t, a, kind = "claude") {
     const T = this.T(), isDefault = this.conf(kind).defaultAccount === a.name, main = a.name === "default";
     const key = `${kind}/${a.name}`, hovered = this.hover === key, rl = a.rateLimits;
+    const mins = rl?.limits_at ? Math.floor((Date.now() / 1000 - rl.limits_at) / 60) : 0;   // idle accounts keep old numbers
     const who = a.loggedIn ? [a.email, a.org].filter(Boolean).join(" · ") : T.notLogged;
     return v_flex().id(`aa-${kind}-${a.name}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
       .border_color(isDefault ? t.accent : t.border)
@@ -281,13 +284,37 @@ export default class AioAccounts extends View {
         ? h_flex().gap(10).child(this.bar(t, T.h5, rl.five_hour)).child(this.bar(t, T.d7, rl.seven_day))
         : div().text_size(10.5).text_color(t.dim).child(T.noLimits)))
       .child(h_flex().gap(10).items_center()
-        .child(div().flex_1().text_size(10.5).text_color(t.dim).child(T.agents(a.agents)))
+        .child(div().flex_1().text_size(10.5).text_color(t.dim).child(T.agents(a.agents) + (mins >= 10 && !hovered ? ` · ${T.asOf(mins)}` : "")))
         .when(hovered && !isDefault, (el) => el.child(this.link(t, `aa-def-${kind}-${a.name}`, T.makeDefault, (cx) => this.setDefault(cx, a.name, kind))))
         .when(hovered, (el) => el
           .child(this.link(t, `aa-ren-${kind}-${a.name}`, T.rename, (cx) => { this.startForm("rename", a.name, kind); cx.notify(); })))
         .when(hovered && !main, (el) => el
           .child(this.link(t, `aa-rm-${kind}-${a.name}`, this.confirm === key ? (a.agents > 0 ? T.sureLive(a.agents) : T.sure) : T.remove, (cx) => this.remove(cx, a.name, kind), this.confirm === key ? RED : null))))
       .when((a.agentList || []).length > 0, (el) => el.child(this.agentRows(t, a, kind)));
+  }
+
+  // the provider switch: always all three, so one that is not set up yet can be found; counts: {claude, codex, agy}
+  providerTabs(t, counts) {
+    return h_flex().id("aa-prov").flex_none().mx(10).mb(8).p(3).gap(3).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .children(PROVIDERS.map(([kind, label]) => h_flex().id(`aa-prov-${kind}`).flex_1().min_w(0).py(4).gap(5).rounded(6).items_center().justify_center()
+        .text_size(11.5).cursor_pointer()
+        .when(this.prov === kind, (el) => el.bg(t.selected).text_color(t.foreground).font_semibold())
+        .when(this.prov !== kind, (el) => el.text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => { this.pickProvider(kind); cx.notify(); })
+        .child(div().truncate().child(label))
+        .when(counts[kind] > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.muted).child(`${counts[kind]}`)))));
+  }
+
+  pickProvider(kind) { this.prov = kind; this.copied = false; if (this.form) { this.form = null; this.input.blur(); } }
+
+  // shown for a provider that is not installed; AIO only copies the command, you run it
+  installCard(t, kind) {
+    const T = this.T(), name = kind === "agy" ? "Antigravity CLI" : "Codex";
+    return v_flex().id("aa-install").gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border)
+      .child(div().text_size(11.5).text_color(t.muted).child(T.notInstalled(name)))
+      .child(div().p(8).rounded(6).bg(t.background).font_family("Menlo").text_size(10.5).text_color(t.foreground).child(INSTALL[kind]))
+      .child(h_flex().justify_end().child(this.button(t, "aa-copy", this.copied ? T.copied : T.copy,
+        (cx) => { cx.write_to_clipboard(INSTALL[kind]); this.copied = true; cx.notify(); }, true)));
   }
 
   agyCard(t, a) {
@@ -324,10 +351,6 @@ export default class AioAccounts extends View {
     const T = this.T(), f = this.form;
     return v_flex().gap(8).p(10).rounded(8).bg(t.surface).border_1().border_color(t.accent)
       .child(div().text_size(11).font_semibold().text_color(t.muted).child((f.mode === "add" ? T.add : `${T.rename}: ${this.label(f.target, f.kind)}`).toUpperCase() + (f.kind === "codex" ? " · CODEX" : " · CLAUDE")))
-      .when(Boolean(f.pick), (el) => el.child(h_flex().gap(6).items_center()
-        .child(div().flex_1().text_size(11).text_color(t.muted).child(T.provider))
-        .children([["claude", "Claude"], ["codex", "Codex"]].map(([kind, label]) =>
-          this.button(t, `aa-pick-${kind}`, label, (cx) => { f.kind = kind; f.error = null; this.input.focus(); cx.notify(); }, f.kind === kind)))))
       .child(Input.new(this.input).h(30).px(8).rounded(6).border_1().border_color(f.error ? RED : t.input).bg(t.background).text_size(12).text_color(t.foreground))
       .when(Boolean(f.error), (el) => el.child(div().text_size(10.5).text_color(RED).child(f.error)))
       .when(f.mode === "add", (el) => el.child(h_flex().id("aa-share").gap(7).items_start().cursor_pointer()
@@ -343,34 +366,28 @@ export default class AioAccounts extends View {
 
   render(cx) {
     const t = theme(), T = this.T();
-    const list = this.status?.accounts ?? [], codex = this.status?.codex, agy = this.status?.agy;
-    // headings only when there is more than Claude; Claude's "+ Account" stays in the header
-    const section = (label, add) => h_flex().pt(4).px(2).items_center()
-      .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(label))
-      .when(Boolean(add), (el) => el.child(add));
-    const formFor = (kind) => this.form?.kind === kind && !this.form.pick;
+    const st = this.status, prov = this.prov, ready = Boolean(prov === "claude" ? st : st?.[prov]);
+    const list = (prov === "codex" ? st?.codex?.accounts : prov === "claude" ? st?.accounts : null) ?? [];
+    const dflt = prov === "agy" ? "default" : this.conf(prov).defaultAccount;
     return v_flex().id("aa-board").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(46).flex_none().px(14).gap(8).items_center()
-        .child(div().flex_1().text_size(13).font_semibold().child(T.title))
-        .child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add", null, "claude", Boolean(this.status?.codex)); cx.notify(); }, false))
-        .child(div().id("aa-quick").flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(T.title))
+        // both act on the provider shown; Antigravity has one login, so nothing to add
+        .when(ready && prov !== "agy", (el) => el.child(this.button(t, "aa-add", T.add, (cx) => { this.startForm("add", null, prov); cx.notify(); }, false)))
+        .when(ready, (el) => el.child(div().id("aa-quick").flex_none().px(8).py(3).rounded(5).text_size(11).cursor_pointer()
           .bg(t.accent).text_color(t.accent_foreground).hover((s) => s.opacity(0.85))
-          .tooltip(`${T.newAgent} · Claude · ${this.label(this.cfg.defaultAccount)}`)
-          .on_click(() => this.openAgent(this.cfg.defaultAccount)).child(T.newAgent))
+          .tooltip([T.newAgent, PROVIDERS.find(([k]) => k === prov)[1], prov === "agy" ? null : this.label(dflt, prov)].filter(Boolean).join(" · "))
+          .on_click(() => this.openAgent(dflt, undefined, prov)).child(T.newAgent)))
         .child(div().id("aa-reload").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))
+      .child(this.providerTabs(t, { claude: st?.accounts?.length ?? 0, codex: st?.codex?.accounts?.length ?? 0, agy: st?.agy?.email ? 1 : 0 }))
       .child(v_flex().id("aa-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
         .when(Boolean(this.broken), (el) => el.child(div().text_size(11.5).text_color(RED).child(T.badFile)))
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
-        .when(Boolean(this.form?.pick), (el) => el.child(this.formCard(t)))
-        .when(Boolean(codex || agy), (el) => el.child(section("CLAUDE")))
-        .when(formFor("claude"), (el) => el.child(this.formCard(t)))
-        .children(list.map((a) => this.accountCard(t, a)))
-        .when(Boolean(codex), (el) => el
-          .child(section("CODEX", this.button(t, "aa-add-codex", T.add, (cx) => { this.startForm("add", null, "codex"); cx.notify(); }, false)))
-          .when(formFor("codex"), (e) => e.child(this.formCard(t)))
-          .children(codex.accounts.map((a) => this.accountCard(t, a, "codex"))))
-        .when(Boolean(agy), (el) => el.child(section("ANTIGRAVITY")).child(this.agyCard(t, agy)))
-        .child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint)));
+        .when(this.form?.kind === prov, (el) => el.child(this.formCard(t)))
+        .children(list.map((a) => this.accountCard(t, a, prov)))
+        .when(prov === "agy" && ready, (el) => el.child(this.agyCard(t, st.agy)))
+        .when(Boolean(st) && !ready, (el) => el.child(this.installCard(t, prov)))
+        .when(ready && prov !== "agy", (el) => el.child(div().pt(4).text_size(10.5).text_color(t.dim).child(T.hint))));
   }
 }

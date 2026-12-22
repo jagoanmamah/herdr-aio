@@ -1,4 +1,4 @@
-import { used, left, best, nextFree, warnings } from "./quota.mjs";
+import { used, left, best, nextFree, warnings, ctxLimit } from "./quota.mjs";
 let bad = 0;
 const is = (what, want, got) => { const ok = JSON.stringify(want) === JSON.stringify(got); if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `\n  want: ${JSON.stringify(want)}\n  got:  ${JSON.stringify(got)}`}`); };
 const now = 1000, w = (p, at = 5000) => ({ used_percentage: p, resets_at: at });
@@ -22,4 +22,8 @@ is("only once", [], warnings([a, b, c], first.warned, now).list);
 is("again after the reset", 1, warnings([acct("a", w(90, 9000), w(50), { rateLimits: { five_hour: w(90, 9000), seven_day: w(50, 9000), limits_at: 6000 } })], first.warned, 6000).list.length);
 is("both windows: one warning", 1, warnings([acct("a", w(90), w(95))], {}, now).list.length);
 is("an idle account stays quiet", [], warnings([{ ...a, rateLimits: { ...a.rateLimits, limits_at: now - 3600 } }], {}, now).list);
+is("context: percent of the model window", 1e6, ctxLimit(32, 320000, 1e6));
+is("context: percent up to the compact point", 4e5, ctxLimit(84, 335985, 1e6));
+is("context: too little to tell", null, ctxLimit(5, 20000, 1e6));
+is("context: no percent", 1e6, ctxLimit(null, 20000, 1e6));
 process.exit(bad ? 1 : 0);

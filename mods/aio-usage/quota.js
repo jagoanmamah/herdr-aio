@@ -51,3 +51,10 @@ export function nextFree(accounts, current, now) {
     .filter((x) => x.at > now && x.at < Infinity)
     .sort((a, b) => a.at - b.at)[0] ?? null;
 }
+
+// What the context percentage is measured against. Claude Code counts it up to the point where it compacts, which can
+// be far below the model's window: 84% at 335k means about 400k, not 1M. null: cannot be told from so small a number.
+export function ctxLimit(pct, tokens, size) {
+  if (pct == null || !tokens || Math.abs(tokens / size * 100 - pct) <= 2) return size;
+  return pct >= 10 ? Math.round(tokens / pct * 100 / 1e4) * 1e4 : null;
+}

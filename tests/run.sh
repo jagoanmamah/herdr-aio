@@ -38,7 +38,7 @@ HERE=$PWD/aio-update; CODEX=$CXH
 info() { jq -n --args '{foreground:{argv:$ARGS.positional}}' -- "$@"; }
 is "codex: flags kept, prompt dropped" "'codex' 'resume' 'ID' '--no-daemon' '-s' 'read-only' '-c' 'a=\"b c\"' '--search'" "$(cx_resume_cmd "$(info codex --no-daemon -s read-only -c 'a="b c"' --search 'fix it')" ID 1)"
 is "codex: resumed before, npm wrapper" "'codex' 'resume' 'ID' '-m' 'x' --no-daemon" "$(cx_resume_cmd "$(info node /x/codex.js resume OLD -m x)" ID 1)"
-is "codex: image and worktree dropped" "'codex' 'resume' '--last' '--model=x'" "$(cx_resume_cmd "$(info codex -i a.png b.png --model=x --worktree)" "" "")"
+is "codex: image and worktree dropped" "'codex' 'resume' 'ID' '--model=x'" "$(cx_resume_cmd "$(info codex -i a.png b.png --model=x --worktree)" ID "")"
 is "agy: flags kept, prompt and old conversation dropped" "'agy' '--conversation' 'c-1' '--model' 'm 1' '--sandbox'" "$(ag_resume_cmd "$(info agy --conversation old --model 'm 1' -i 'do it' --sandbox)" c-1)"
 probe() { jq -n --arg a "$1" --arg b "$2" '[$a, $b]' | jq -f aio-update/probe.jq; }
 L=$'\n'; F="${L}${L}  model · /path"   # screens as Codex 0.179 draws them
@@ -157,6 +157,9 @@ S
 chmod +x "$X/.local/bin/herdr-core"
 is "accounts: agy login and agent" "[\"g@h.i\",\"Pro\",\"aio\",[\"t9\"]]" "$(acc status | jq -c '.agy | [.email,.org,.statusLine,[.agentList[] | select(.pid == '"$AP"') | .terminal]]')"
 is "usage: agy agent and quota" '["t9",28.4,"g@h.i"]' "$(HOME=$X HERDR_APP_HOME=$X/app bash aio-usage/usage.sh | jq -c '[(.agy[] | select(.pid == '"$AP"') | .terminal, .ctxPct), .agyAccount.email]')"
+cp "$AG/statusline-cache/$AP.json" "$TMP/snap"; jq -c '.captured_at = 1' "$TMP/snap" > "$AG/statusline-cache/$AP.json"
+is "agy: a snapshot of an earlier process is ignored" "null unknown" "$(HOME=$X HERDR_APP_HOME=$X/app bash aio-usage/usage.sh | jq -r '.agy[] | select(.pid == '"$AP"') | .sessionId // null') $(eval "$(sed -n -e '/^AGY_CACHE=/p' -e '/^age_of()/p' -e '/^ag_snap()/,/^}/p' -e '/^ag_state()/,/^}/p' aio-update/updater.sh | sed "s|\$HOME|$X|")"; ag_state "$AP")"
+cp "$TMP/snap" "$AG/statusline-cache/$AP.json"
 touch "$TMP/draft"; HOME=$X HERDR_APP_HOME=$X/app bash aio-update/updater.sh restart t9 > "$TMP/out" 2>&1
 is "agy with unsent text is left alone" "true no" "$(grep -q 'waiting: agent is unsent text' "$TMP/out" && echo true) $([ -f "$TMP/sent" ] && echo yes || echo no)"
 rm -f "$TMP/draft"; HOME=$X HERDR_APP_HOME=$X/app bash aio-update/updater.sh restart t9 >/dev/null 2>&1; wait "$AP" 2>/dev/null
@@ -172,6 +175,15 @@ sed -i.bak -e "s/\"argv\":\[\"agy\"\],\"pid\":$AP/\"argv\":[\"codex\"],\"pid\":$
 is "codex pid belongs to its account" "work" "$(acc codex-pids | awk -F'\t' -v p=$CP '$1 == p {print $2}')"
 HOME=$X HERDR_APP_HOME=$X/app PATH="$X/.local/bin:$PATH" bash aio-update/updater.sh restart t9 >/dev/null 2>&1; wait "$CP" 2>/dev/null
 is "codex restart keeps the account" "/quit|cd $(printf %q "$PWD") && CODEX_HOME=$(printf %q "$W") 'codex' 'resume' '$ID'" "$(paste -sd'|' "$TMP/sent" | sed 's/ --no-daemon//')"
+
+# no session file open: taken from the folder only when there is no doubt
+G=$TMP/guess; mkdir -p "$G/sessions/1" "$G/w"
+( eval "$(sed -n -e '/^cx_file_id()/p' -e '/^cx_guess()/,/^}/p' aio-update/updater.sh)"
+  cx_cwd() { [ "$1" = 5 ] && echo "$OTHER" || echo "$G/w"; }; age_of() { echo 60; }; cx_home() { echo "$G"; }; pgrep() { echo 4; echo 5; }; ps() { echo 1; }
+  f() { echo "{\"payload\":{\"cwd\":\"$2\"}}" > "$G/sessions/1/rollout-x-0000000$1-89ab-cdef-0123-456789abcdef.jsonl"; }
+  OTHER=/else; f 1 "$G/w"; f 2 /else; echo "one=$(cx_guess 4)"
+  OTHER=$G/w; echo "shared=$(cx_guess 4)"; OTHER=/else; f 3 "$G/w"; echo "two=$(cx_guess 4)" ) > "$TMP/guess.out"
+is "codex session: only when unambiguous" "one=00000001-89ab-cdef-0123-456789abcdef shared= two=" "$(echo $(cat "$TMP/guess.out"))"
 
 # --- aio-accounts: tab names, aio-usage: prices ---
 cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"

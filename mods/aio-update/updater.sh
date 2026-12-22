@@ -13,7 +13,7 @@
 #   updater.sh self-update         Install the newer AIO mods (Herdr reloads them live).
 #
 # Codex: installed vs npm @openai/codex, `codex update`, and every Codex in a Herdr terminal that was
-# started before the installed codex changed is restarted with `codex resume <id>` (else --last, same folder).
+# started before the installed codex changed is restarted with `codex resume <id>` (left alone when the id is unknown).
 # Antigravity: `agy --version` vs its release manifest, `agy update`, and every agy in a Herdr terminal whose version
 # (from its statusLine snapshot, aio-usage/agy-statusline.sh) is old is resumed with `agy --conversation <id>`.
 # Needs: bash, curl, jq, herdr-core, claude (codex optional). Log: ~/.config/herdr-app/data/aio-update.log
@@ -110,8 +110,25 @@ cx_session() {
   local pids f; pids="$1 $(pgrep -P "$1" 2>/dev/null | tr '\n' ' ')"
   for p in $pids; do
     f=$(lsof -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '/rollout-.*\.jsonl$' | head -1)
-    [ -n "$f" ] && { basename "$f" .jsonl | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; return; }
+    [ -n "$f" ] && { cx_file_id "$f"; return; }
   done
+  cx_guess "$1"
+}
+cx_file_id() { basename "$1" .jsonl | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; }
+# No session file is open: the one written in this folder since that codex started, but only when there is exactly one
+# and no other codex works in the folder. Otherwise nothing: a guess could reopen another agent's conversation.
+cx_guess() {   # pid
+  local cwd dir age p f found="" n=0
+  cwd=$(cx_cwd "$1"); age=$(age_of "$1"); [ -n "$cwd" ] && [ -n "$age" ] || return 0
+  for p in $(pgrep -x codex 2>/dev/null); do
+    [ "$p" = "$1" ] || [ "$(ps -o ppid= -p "$p" | tr -d ' ')" = "$1" ] || [ "$(cx_cwd "$p")" != "$cwd" ] || return 0
+  done
+  dir=$(cx_home "$1")
+  while IFS= read -r f; do
+    [ "$(head -1 "$f" | jq -r '.payload.cwd // empty' 2>/dev/null)" = "$cwd" ] && { found=$f; n=$((n + 1)); }
+  done < <(find "$dir/sessions" -name 'rollout-*.jsonl' -exec stat -f '%m %N' {} + 2>/dev/null | awk -v t="$(( $(date +%s) - age ))" '$1 >= t {sub(/^[0-9]+ /, ""); print}')
+  [ $n -eq 1 ] && cx_file_id "$found"
+  return 0
 }
 cx_rollout() {   # path of the open rollout file, if any
   local p f; for p in $1 $(pgrep -P "$1" 2>/dev/null); do
@@ -142,12 +159,13 @@ cx_rows() {
 }
 
 # "CODEX_HOME=<dir> " for a Codex of another account (aio-accounts), else nothing: its sessions live in that folder
-cx_env() {   # pid
-  local p d; [ -x "$ACCTS" ] || return 0
+cx_env() { local d; d=$(cx_home "$1"); [ "$d" = "$HOME/.codex" ] || printf 'CODEX_HOME=%q ' "$d"; }   # pid
+cx_home() {   # pid -> its account folder
+  local p d list; [ -x "$ACCTS" ] && list=$("$ACCTS" codex-pids)
   for p in $1 $(pgrep -P "$1" 2>/dev/null); do
-    d=$("$ACCTS" codex-pids | awk -F'\t' -v p="$p" '$1 == p {print $3; exit}')
-    [ -n "$d" ] && { [ "$d" = "$HOME/.codex" ] || printf 'CODEX_HOME=%q ' "$d"; return 0; }
+    d=$(awk -F'\t' -v p="$p" '$1 == p {print $3; exit}' <<<"${list:-}"); [ -n "$d" ] && { echo "$d"; return; }
   done
+  echo "$HOME/.codex"
 }
 
 # ---------- Antigravity CLI ----------
@@ -164,7 +182,11 @@ herdr_agy() {   # "terminal pid"
       'select(.foreground.argv[0] // "" | test("(^|/)agy$")) | "\($t) \(.foreground.pid)"'
   done
 }
-ag_snap() { [ -f "$AGY_CACHE/$1.json" ] && cat "$AGY_CACHE/$1.json" || echo '{}'; }   # pid
+# the snapshot of a running agy; one from before it started belongs to an earlier process with the same number
+ag_snap() {   # pid
+  local age; age=$(age_of "$1")
+  jq -c --argjson since "$(( $(date +%s) - ${age:-0} - 2 ))" 'if .captured_at >= $since then . else {} end' "$AGY_CACHE/$1.json" 2>/dev/null | grep . || echo '{}'
+}
 ag_state() {   # pid -> idle | working | waiting | unknown (no statusLine snapshot)
   ag_snap "$1" | jq -r 'if .tool_confirmation_pending then "waiting" elif .agent_state == null then "unknown"
     elif .agent_state == "idle" and (.pending_input_count // 0) == 0 and (.task_count // 0) == 0 then "idle" else "working" end'
@@ -255,9 +277,9 @@ clear_box() {   # terminal -> false: leave the agent alone for now
 }
 # --image belongs to the first prompt, --worktree would make another checkout
 CX_DROP='["--last","--all","--include-non-interactive","-i","--image","--worktree"]'
-cx_resume_cmd() {   # info-json sid (may be empty) supports-no-daemon
+cx_resume_cmd() {   # info-json sid supports-no-daemon
   local flags cmd; flags=$("$CODEX" --help 2>/dev/null | jq -R -s -c -f "$HERE/codex-flags.jq" 2>/dev/null); [ -n "$flags" ] || flags="{}"
-  cmd=$(jq -r --arg sid "" --argjson flags "$flags" --argjson spec "$(jq -cn --arg s "${2:---last}" --argjson d "$CX_DROP" '{cmd:["codex","resume",$s], drop:$d}')" \
+  cmd=$(jq -r --arg sid "" --argjson flags "$flags" --argjson spec "$(jq -cn --arg s "$2" --argjson d "$CX_DROP" '{cmd:["codex","resume",$s], drop:$d}')" \
     -f "$HERE/resume-args.jq" <<<"$1")
   [ -n "$cmd" ] || return 1
   [ -n "$3" ] && [[ "$cmd" != *"'--no-daemon'"* ]] && cmd="$cmd --no-daemon"
@@ -342,12 +364,13 @@ cx_restart_one() {   # terminal pid
   info=$("$HC" get "$t" --json); argv0=$(jq -r '.argv[0]' <<<"$info")
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info"); tab=$(jq -r '.labels["herdr.tab"] // empty' <<<"$info")
   sid=$(cx_session "$pid"); cwd=$(cx_cwd "$pid")
+  [ -n "$sid" ] || { log "[$t] skip: codex session unknown (nothing was asked yet, or it cannot be told apart); restart it yourself"; return 0; }
   # without the shared daemon, as Herdr starts Codex (a daemon would stop with the first terminal)
   "$CODEX" --help 2>/dev/null | grep -q -- '--no-daemon' && nd=1
   cmd=$(cx_resume_cmd "$info" "$sid" "$nd") || { log "[$t] could not build the resume command, retry later"; return 1; }
   cmd="$(cx_env "$pid")$cmd"
   clear_box "$t" || return 1
-  log "[$t] codex /quit (session ${sid:-unknown})"
+  log "[$t] codex /quit (session $sid)"
   "$HC" send "$t" "/quit" >/dev/null 2>&1 || { log "[$t] could not send /quit, retry later"; return 1; }
   for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   if kill -0 "$pid" 2>/dev/null; then
