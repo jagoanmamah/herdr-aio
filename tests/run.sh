@@ -176,6 +176,27 @@ is "codex pid belongs to its account" "work" "$(acc codex-pids | awk -F'\t' -v p
 HOME=$X HERDR_APP_HOME=$X/app PATH="$X/.local/bin:$PATH" bash aio-update/updater.sh restart t9 >/dev/null 2>&1; wait "$CP" 2>/dev/null
 is "codex restart keeps the account" "/quit|cd $(printf %q "$PWD") && CODEX_HOME=$(printf %q "$W") 'codex' 'resume' '$ID'" "$(paste -sd'|' "$TMP/sent" | sed 's/ --no-daemon//')"
 
+# --- move a Claude agent to another account: a stand-in agent and two account folders ---
+V=$TMP/vhome; mkdir -p "$V/.local/bin" "$V/app/data" "$V/.claude/sessions" "$V/.claude/projects/-w/memory" "$V/acc/b"; ln -s "$PWD" "$V/app/mods"
+echo '{"accounts":[{"name":"b","dir":"'"$V"'/acc/b"},{"name":"c","dir":"'"$V"'/acc"}]}' > "$V/app/data/aio-accounts.json"
+echo '{"oauthAccount":{"emailAddress":"b@x"}}' > "$V/acc/b/.claude.json"; echo i > "$V/.claude/projects/-w/memory/MEMORY.md"
+sess() { echo "{\"pid\":$$,\"sessionId\":\"OLD-1\",\"cwd\":\"/w\",\"status\":\"$1\"}" > "$V/.claude/sessions/$$.json"; }
+printf '%s\n' '{"sessionId":"OLD-1","text":"see /x/OLD-1/out.txt"}' '{"sessionId":"OLD-1"}' > "$V/.claude/projects/-w/OLD-1.jsonl"; cp "$V/.claude/projects/-w/OLD-1.jsonl" "$TMP/orig"
+cat > "$V/.local/bin/herdr-core" <<S
+#!/bin/bash
+[ "\$1" = get ] && echo '{"argv":["/bin/zsh"],"foreground":{"argv":["claude","--model","opus","do it"],"pid":$$}}'; true
+S
+printf '#!/bin/bash\necho "  --model <model>  M"\n' > "$V/.local/bin/claude"; chmod +x "$V/.local/bin/"*
+mv_() { HOME=$V HERDR_APP_HOME=$V/app PATH="$V/.local/bin:$PATH" bash aio-update/updater.sh move t1 "$1"; }
+sess busy; is "move: waits for a busy agent" '{"wait":"busy"}' "$(mv_ b)"
+sess idle; is "move: not to its own account" '{"error":"no_account"}' "$(mv_ default)"
+is "move: not to a logged-out account" '{"error":"not_logged_in"}' "$(mv_ c)"
+is "move: refusals copy nothing" "" "$(ls "$V/acc/b/projects" 2>/dev/null)"
+out=$(mv_ b); N=$(jq -r .sessionId <<<"$out")
+is "move: opens with the account, flags and memory" "[\"env\",\"CLAUDE_CONFIG_DIR=$V/acc/b\",\"claude\",\"--resume\",\"$N\",\"--model\",\"opus\",\"--append-system-prompt\"]" "$(jq -c '.argv[:-1]' <<<"$out")"
+is "move: new id in the copy, paths kept" "$N $N see /x/OLD-1/out.txt" "$(echo $(jq -r .sessionId "$V/acc/b/projects/-w/$N.jsonl") $(jq -r '.text // empty' "$V/acc/b/projects/-w/$N.jsonl"))"
+is "move: the original is untouched" "" "$(cmp "$TMP/orig" "$V/.claude/projects/-w/OLD-1.jsonl" 2>&1)"
+
 # no session file open: taken from the folder only when there is no doubt
 G=$TMP/guess; mkdir -p "$G/sessions/1" "$G/w"
 ( eval "$(sed -n -e '/^cx_file_id()/p' -e '/^cx_guess()/,/^}/p' aio-update/updater.sh)"
@@ -189,6 +210,10 @@ is "codex session: only when unambiguous" "one=00000001-89ab-cdef-0123-456789abc
 cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$TMP/t.mjs"
 cp aio-usage/quota.js "$TMP/quota.mjs"; cp ../tests/quota.mjs "$TMP/q.mjs"
 node "$TMP/q.mjs" || fails=$((fails + 1))
+mkdir "$TMP/mv"; cp aio-usage/*.js "$TMP/mv/"; node ../tests/move.mjs "$TMP/mv" || fails=$((fails + 1))
+R='{"type":"assistant","message":{"id":"1","usage":{"input_tokens":5}}}'; B='{"subtype":"compact_boundary"}'
+is "context: summarized after the last reply" true "$(printf '%s\n' "$B" "$R" "$B" | jq -s -f aio-usage/session-usage.jq | jq .compacted)"
+is "context: a reply after the summary counts again" false "$(printf '%s\n' "$B" "$R" | jq -s -f aio-usage/session-usage.jq | jq .compacted)"
 cp aio-usage/prices.js "$TMP/prices.mjs"; cp ../tests/prices.mjs "$TMP/p.mjs"
 node "$TMP/p.mjs" || fails=$((fails + 1))
 node "$TMP/t.mjs" || fails=$((fails + 1))

@@ -9,6 +9,9 @@
 #                                  (claude --resume <id>). Busy agents, and agents with unsent text in their input
 #                                  box, are waited for, never interrupted.
 #   updater.sh restart <terminal>  Restart + resume one Herdr terminal (for testing).
+#   updater.sh move <terminal> <account>  Copy the conversation of an idle Claude agent to another account. Prints
+#                                  {ok, file, folder, argv} to open it with, or {wait} / {error}. The agent itself, its
+#                                  tab and its own transcript are left as they are.
 #   updater.sh self-status [--force]  JSON: is a newer AIO (these mods) on GitHub? Checks once a day.
 #   updater.sh self-update         Install the newer AIO mods (Herdr reloads them live).
 #
@@ -354,6 +357,38 @@ restart_one() {   # terminal pid
   fi
 }
 
+cmd_move() {   # terminal account
+  local t=$1 to=$2 info pid f src dst sid cwd tr proj new mem flags argv st cfg
+  say() { jq -cn --arg k "$1" --arg v "$2" '{($k):$v}'; }
+  info=$("$HC" get "$t" --json 2>/dev/null); pid=$(jq -r '.foreground.pid // empty' <<<"$info" 2>/dev/null)
+  f=$([ -n "$pid" ] && find_sess "$pid"); [ -n "$f" ] || { say error no_agent; return; }
+  src=$(acct_of "$f" | cut -f2); dst=$(account_dirs | awk -F'\t' -v n="$to" '$1 == n {print $2; exit}')
+  [ -n "$dst" ] && [ -d "$dst" ] && [ "$dst" != "$src" ] || { say error no_account; return; }
+  if [ "$dst" = "$HOME/.claude" ]; then cfg="$HOME/.claude.json"; else cfg="$dst/.claude.json"; fi
+  jq -e '.oauthAccount' "$cfg" >/dev/null 2>&1 || { say error not_logged_in; return; }
+  st=$(jq -r .status "$f"); [ "$st" = idle ] || { say wait "$st"; return; }   # its last answer must be complete
+  sid=$(jq -r .sessionId "$f"); cwd=$(jq -r .cwd "$f")
+  tr=$(ls "$src"/projects/*/"$sid".jsonl 2>/dev/null | head -1); [ -n "$tr" ] || { say error no_messages; return; }
+  has_draft "$t" && { say error draft; return; }
+  proj=$(basename "$(dirname "$tr")"); new=$(uuidgen | tr 'A-Z' 'a-z')
+  flags=$("$CLAUDE" --help 2>/dev/null | jq -R -s -c -f "$HERE/claude-flags.jq" 2>/dev/null); [ -n "$flags" ] || flags="{}"
+  argv=$(jq -r --arg sid "" --argjson flags "$flags" --argjson spec "$(jq -cn --arg s "$new" '{cmd:["claude","--resume",$s], argv:true}')" -f "$HERE/resume-args.jq" <<<"$info")
+  [ -n "$argv" ] || { say error failed; return; }
+  # project memory is kept per account: point to the one this conversation used (once; a second move keeps the first).
+  # No --add-dir: Claude Code would stop at a trust question every time it starts
+  mem="$src/projects/$proj/memory"
+  if [ -f "$mem/MEMORY.md" ] && ! grep -q -- '"--append-system-prompt' <<<"$argv"; then
+    argv=$(jq -c --arg m "$mem" '. + ["--append-system-prompt",
+      "This conversation was moved here from another Claude account of the same user. Its project memory is in \($m) (index: MEMORY.md), not in the memory folder of this account. Read MEMORY.md there before you continue, and save new memories there."]' <<<"$argv")
+  fi
+  # only the id field is changed: other mentions of the old id are paths to files that stay with the old session
+  mkdir -p "$dst/projects/$proj" && sed "s/\"sessionId\":\"$sid\"/\"sessionId\":\"$new\"/g" "$tr" > "$dst/projects/$proj/.$new.tmp" \
+    && chmod 600 "$dst/projects/$proj/.$new.tmp" && mv "$dst/projects/$proj/.$new.tmp" "$dst/projects/$proj/$new.jsonl" \
+    || { rm -f "$dst/projects/$proj/.$new.tmp"; say error failed; return; }
+  jq -cn --arg c "$cwd" --argjson a "$argv" --arg d "$dst" --arg h "$HOME/.claude" --arg s "$new" --arg f "$dst/projects/$proj/$new.jsonl" \
+    '{ok:true, file:$f, folder:$c, sessionId:$s, argv:((if $d == $h then [] else ["env", "CLAUDE_CONFIG_DIR=\($d)"] end) + $a)}'
+}
+
 cx_restart_one() {   # terminal pid
   local t=$1 pid=$2 info hs argv0 space tab sid cwd cmd nd=""
   local tl="$LOCK.$t"
@@ -567,6 +602,7 @@ case "${1:-status}" in
   self-status) shift; cmd_self_status "$@"; exit 0 ;;
   self-update) cmd_self_update; exit 0 ;;
   run) shift; cmd_run "$@" ;;
+  move) cmd_move "${2:-}" "${3:-}" ;;
   restart-codex) shift; pid=$("$HC" get "$1" --json | jq -r .foreground.pid); mkdir -p "$(dirname "$LOG")"; cx_restart_one "$1" "$pid" ;;
   restart) shift   # restart <terminal> [--force]: one agent now; --force does not wait for idle
     [ "${2:-}" = "--force" ] && { FORCE=1; log "[$1] restart now (requested; its background tasks stop)"; }

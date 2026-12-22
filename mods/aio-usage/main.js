@@ -6,6 +6,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, run, theme, appHome, home, shared, setShared, checking, window, layout, focused, notify } from "herdr";
 import { priceOf } from "./prices.js";
+import { afterTry } from "./move.js";
 import { WARN_AT, used, best, nextFree, warnings, ctxLimit } from "./quota.js";
 
 const NAME = "aio-usage";
@@ -29,6 +30,7 @@ function onScreen(mod) {
   if (!path) return true;
   return path.every((n, i) => !n.hidden && !(n.type === "stack" && n.active && path[i + 1] && n.active !== path[i + 1].id));
 }
+const moveScript = () => `${appHome()}/mods/aio-update/updater.sh`;
 const REFRESH_EVERY = 15000;
 const QUOTA_EVERY = 60 * 1000;   // the quota warning also works while another tab is shown
 const MCP_COLOR = { connected: "#22c55e", auth: "#facc15", failed: "#ef4444", disabled: null, unknown: null };
@@ -51,7 +53,7 @@ const TEXT = {
     title: "Claude usage", plan: "Plan limits", thisAgent: "this agent", h5: "5 hours", d7: "Weekly", resets: "resets",
     noPlan: "Shown after the next Claude reply (needs the statusLine).",
     active: (n) => `Active sessions (${n})`, outside: "Outside Herdr", total: "Total",
-    tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", noData: "no reply yet",
+    tok: "tok", sub: (n) => `${n} sub-agent${n > 1 ? "s" : ""}`, ctx: "context", compacted: "just summarized", noData: "no reply yet",
     estimated: "≈ list price", days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     hint: "Click an agent to open it. Cost is an estimate at API list price, not your bill.",
     notInstalled: (n) => `${n} is not installed on this Mac. See the Accounts tab.`, notLogged: "Not logged in. Log in from the Accounts tab.",
@@ -65,6 +67,12 @@ const TEXT = {
     noCost: "cost n/a", resetsIn: "resets", title2: "Agent usage",
     left: (d, h) => d > 0 ? `${d}d ${h}h left` : `${h}h left`,
     expired: "already reset · new numbers after the next reply",
+    move: "Move", moveHere: "Move the open agent here", moveSure: "Sure? Click again", cancel: "Cancel", close: "Close",
+    moveBusy: (a, n) => `Moving “${a}” to ${n}…`, moveWait: (a, n) => `“${a}” moves to ${n} once it is done.`, moveFail: (a) => `“${a}” was not moved.`,
+    moveTip: "Opens this conversation with that account in a new tab. This tab stays as it is.",
+    moved: (n) => `Conversation opened on ${n}`, movedBody: "Continue in the new tab only; close the old one when you are happy. Its first message reads the whole conversation again, which can use a lot of quota.",
+    moveErr: { timeout: "It was still busy after 30 minutes.", draft: "The agent has unsent text: send or clear it first.", no_messages: "Nothing to move yet: this agent has no messages.", not_logged_in: "That account is not logged in.",
+      no_agent: "No Claude agent found in this tab.", no_account: "That account was not found.", failed: "Could not copy the conversation. Nothing was changed." },
     most: "most quota left", newAgent: "+ Agent", sugg: (n, p) => `Most quota left: ${n} (${p}% free)`,
     warnTitle: (n, w, p) => `${n}: ${w} quota ${p}% used`, warnReset: (r) => `Resets ${r}.`, warnW: { five_hour: "5-hour", seven_day: "weekly" },
     warnGo: (n, p) => `Click: agent on ${n} (${p}% free)`, warnNone: "No other account has quota left.", nextUp: (n, r) => `Others are used up; first back: ${n}, ${r}`,
@@ -75,7 +83,7 @@ const TEXT = {
     title: "Pemakaian Claude", plan: "Kuota paket", thisAgent: "agent ini", h5: "5 jam", d7: "Mingguan", resets: "reset",
     noPlan: "Tampil setelah balasan Claude berikutnya (butuh statusLine).",
     active: (n) => `Sesi aktif (${n})`, outside: "Di luar Herdr", total: "Total",
-    tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", noData: "belum ada balasan",
+    tok: "token", sub: (n) => `${n} sub-agent`, ctx: "context", compacted: "baru diringkas", noData: "belum ada balasan",
     estimated: "≈ harga API", days: ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"],
     hint: "Klik agent untuk membukanya. Biaya = perkiraan harga API, bukan tagihan.",
     notInstalled: (n) => `${n} belum terpasang di Mac ini. Lihat tab Akun.`, notLogged: "Belum login. Login lewat tab Akun.",
@@ -89,6 +97,12 @@ const TEXT = {
     noCost: "biaya n/a", resetsIn: "reset", title2: "Pemakaian agent",
     left: (d, h) => d > 0 ? `sisa ${d} hari ${h} jam` : `sisa ${h} jam`,
     expired: "sudah reset · angka baru setelah balasan berikutnya",
+    move: "Pindahkan", moveHere: "Pindahkan agent yang terbuka ke sini", moveSure: "Yakin? Klik lagi", cancel: "Batal", close: "Tutup",
+    moveBusy: (a, n) => `Memindahkan “${a}” ke ${n}…`, moveWait: (a, n) => `“${a}” pindah ke ${n} setelah selesai bekerja.`, moveFail: (a) => `“${a}” tidak dipindahkan.`,
+    moveTip: "Membuka percakapan ini dengan akun itu di tab baru. Tab ini dibiarkan.",
+    moved: (n) => `Percakapan dibuka di ${n}`, movedBody: "Lanjutkan di tab baru saja; tutup tab lama kalau sudah yakin. Pesan pertamanya membaca ulang seluruh percakapan, jadi bisa memakai banyak kuota.",
+    moveErr: { timeout: "Masih sibuk setelah 30 menit.", draft: "Ada teks yang belum dikirim: kirim atau hapus dulu.", no_messages: "Belum ada yang dipindahkan: agent ini belum punya pesan.", not_logged_in: "Akun itu belum login.",
+      no_agent: "Tidak ada agent Claude di tab ini.", no_account: "Akun itu tidak ditemukan.", failed: "Percakapan gagal disalin. Tidak ada yang berubah." },
     most: "sisa terbanyak", newAgent: "+ Agent", sugg: (n, p) => `Sisa kuota terbanyak: ${n} (${p}%)`,
     warnTitle: (n, w, p) => `${n}: kuota ${w} terpakai ${p}%`, warnReset: (r) => `Reset ${r}.`, warnW: { five_hour: "5 jam", seven_day: "mingguan" },
     warnGo: (n, p) => `Klik: agent di ${n} (sisa ${p}%)`, warnNone: "Tidak ada akun lain yang masih punya kuota.", nextUp: (n, r) => `Akun lain habis; paling cepat pulih ${n}, ${r}`,
@@ -109,12 +123,14 @@ export default class ClaudeUsage extends View {
     this.mcp = { data: {}, at: {}, failed: {}, loading: null };       // data, at, failed: per "account|folder"
     this.plugins = { data: {}, at: {}, failed: {}, loading: null };
     this.plOpen = { installed: true, builtin: false };
+    this.move = null;         // moving an agent: see move.js
     this.planOpen = {};       // account name -> its limits are unfolded
     this.mcpOpen = { connected: true, failed: true, auth: false, disabled: false, unknown: false };
     if (checking()) return;
     this.refresh(cx);
     this.checkQuota(cx);
     cx.timer.every(QUOTA_EVERY, (cx) => this.checkQuota(cx));
+    cx.timer.every(5000, (cx) => { if (this.move?.phase === "wait" && !this.moving) this.runMove(cx); });
     // a short tick that only works while the Usage tab is on screen: opening it catches up within 3 s
     this.tickAt = Date.now();
     cx.timer.every(3000, (cx) => {
@@ -152,6 +168,69 @@ export default class ClaudeUsage extends View {
       argv: a.configDir ? ["env", `CODEX_HOME=${a.configDir}`, "codex", "--no-daemon"] : ["codex", "--no-daemon"] };
     return { name: `claude · ${this.labelOf(a)}`, folder: focused()?.cwd || this.shownSession()?.cwd || home(),
       argv: a.configDir ? ["env", `CLAUDE_CONFIG_DIR=${a.configDir}`, "claude"] : ["claude"] };
+  }
+
+  // the terminal of the Claude agent you are looking at right now, or null: only that one can be moved
+  movable() {
+    const addr = agents().find((a) => a.focused)?.address;
+    return addr && (this.data?.sessions ?? []).some((s) => s.terminal === addr) ? addr : null;
+  }
+
+  // Move: the first click asks, the second starts. While one is going the buttons are gone (moveCard shows it).
+  clickMove(cx, account) {
+    const m = this.move, terminal = this.movable();
+    if (!terminal || m?.phase === "busy" || m?.phase === "wait") return;
+    if (m?.phase === "sure" && m.account.name === account.name && m.terminal === terminal) {
+      this.move = { ...m, phase: "busy", since: Date.now() };
+      return this.runMove(cx);
+    }
+    const s = this.data.sessions.find((x) => x.terminal === terminal), a = agents().find((x) => x.address === terminal);
+    const mine = this.move = { terminal, account, phase: "sure", agent: a?.pane_name ?? a?.tab_name ?? s.name ?? s.sessionId.slice(0, 8) };
+    cx.timer.after(6000, (cx) => { if (this.move === mine) { this.move = null; cx.notify(); } });
+    cx.notify();
+  }
+  runMove(cx) {
+    const m = this.move, T = this.T();
+    this.moving = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let out;
+      try { out = JSON.parse((await exec(moveScript(), ["move", m.terminal, m.account.name], { timeout: 60000 })).stdout); }
+      catch (_e) { out = { error: "failed" }; }
+      this.moving = false;
+      if (this.move !== m) {   // cancelled during this try: take back the copy it may have made
+        if (out.ok && out.file) exec("/bin/rm", ["-f", out.file]).catch(() => {});
+        return;
+      }
+      this.move = afterTry(m, out, Date.now());
+      if (out.ok) {
+        run("tab.new", { name: `claude · ${this.labelOf(m.account)}`, folder: out.folder, argv: out.argv });
+        notify({ title: T.moved(this.labelOf(m.account)), body: T.movedBody, level: "info", timeout: 20000 });
+      } else if (this.move.error === "timeout") {
+        notify({ title: T.moveFail(m.agent), body: T.moveErr.timeout, level: "warning", timeout: 20000 });
+      }
+      cx.notify();
+    });
+  }
+  // the button to move the open agent to this account (primary: beside the suggestion)
+  moveButton(t, account, primary) {
+    const T = this.T(), sure = this.move?.phase === "sure" && this.move.account.name === account.name && this.move.terminal === this.movable();
+    return div().id(`cu-move-${account.name}`).flex_none().px(7).py(2).rounded(5).text_size(11).cursor_pointer().tooltip(T.moveTip)
+      .when(primary, (el) => el.bg(t.accent).text_color(t.accent_foreground))
+      .when(!primary, (el) => el.border_1().border_color(t.border).text_color(t.muted))
+      .hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.clickMove(cx, account)).child(sure ? T.moveSure : primary ? T.move : T.moveHere);
+  }
+  canMove() { return Boolean(this.movable()) && !["busy", "wait"].includes(this.move?.phase); }
+  // a move that is going or failed, by the name of its agent: the same whichever agent you look at
+  moveCard(t) {
+    const T = this.T(), m = this.move;
+    if (!m || m.phase === "sure") return [];
+    const name = this.labelOf(m.account), failed = m.phase === "error";
+    return [h_flex().id("cu-moving").gap(6).items_center().px(8).py(6).rounded(6).border_1().border_color(failed ? "#ef4444" : t.accent).text_size(11)
+      .child(div().flex_1().min_w(0).text_color(t.foreground).child(failed ? `${T.moveFail(m.agent)} ${T.moveErr[m.error] ?? T.moveErr.failed}`
+        : m.phase === "wait" ? T.moveWait(m.agent, name) : T.moveBusy(m.agent, name)))
+      .when(m.phase !== "busy", (el) => el.child(div().id("cu-move-end").flex_none().px(6).py(2).rounded(5).border_1().border_color(t.border).text_color(t.muted)
+        .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { this.move = null; cx.notify(); }).child(failed ? T.close : T.cancel)))];
   }
 
   // a toast when an account in use passes WARN_AT, with the account that has the most left
@@ -390,6 +469,7 @@ export default class ClaudeUsage extends View {
       if (mins >= STALE_MIN) card = card.child(div().mt(-6).text_size(10.5).text_color(t.dim).child(T.asOf(mins)));
       return card.children(ag.quota.map((q) => line(q.id, q, true)));
     }
+    card = card.children(this.moveCard(t));
     // Claude accounts (aio-accounts): every account that has limits or running agents; the account of the
     // agent you're looking at comes first and is marked, so its numbers are the ones on top
     const sessions = this.data?.sessions ?? [];
@@ -405,18 +485,23 @@ export default class ClaudeUsage extends View {
       // your account in full, the others on one line each (click to unfold)
       const now = Date.now() / 1000, current = groups.find((x) => x.name === focusAcct) ?? null;
       const top = best(this.data.accounts, current, now), later = top ? null : nextFree(this.data.accounts, current, now);
+      const worstOf = (x) => Math.max(used(x?.rateLimits?.five_hour, now) ?? 0, used(x?.rateLimits?.seven_day, now) ?? 0);
+      const offer = Boolean(current && top && worstOf(current) >= WARN_AT);
       for (const x of groups) {
         const mine = x === current, open = mine || this.planOpen[x.name];
         if (mine) card = card.child(div().pt(2).text_size(10.5).font_semibold().text_color(t.accent)
           .child(`${this.labelOf(x).toUpperCase()} · ${T.thisAgent}`));
         else card = card.child(this.accountRow(t, x, open, x.name === top?.account.name, now));
         if (open) card = limits(card.child(who(x.email)), x);
-        const worst = Math.max(used(x.rateLimits?.five_hour, now) ?? 0, used(x.rateLimits?.seven_day, now) ?? 0);
-        if (mine && top && worst >= WARN_AT) card = card.child(h_flex().gap(6).items_center().text_size(11)
+        // the suggested account already has its button at the top while that is shown
+        if (open && !mine && x.email && !(offer && x.name === top.account.name) && this.canMove()) card = card.child(h_flex().child(this.moveButton(t, x, false)));
+        const worst = worstOf(x);
+        if (mine && offer) card = card.child(h_flex().gap(6).items_center().text_size(11)
           .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(T.sugg(this.labelOf(top.account), Math.round(top.left))
             + (now - (top.account.rateLimits.limits_at ?? now) >= STALE_MIN * 60 ? ` · ${T.ago(Math.floor((now - top.account.rateLimits.limits_at) / 60))}` : "")))
-          .child(div().id("cu-move").flex_none().px(7).py(2).rounded(5).cursor_pointer().bg(t.accent).text_color(t.accent_foreground)
-            .hover((s) => s.opacity(0.85)).on_click(() => run("tab.new", this.agentTab(top.account))).child(T.newAgent)));
+          .when(!this.movable(), (el) => el.child(div().id("cu-top-new").flex_none().px(7).py(2).rounded(5).cursor_pointer().bg(t.accent).text_color(t.accent_foreground)
+            .hover((s) => s.opacity(0.85)).on_click(() => run("tab.new", this.agentTab(top.account))).child(T.newAgent)))
+          .when(this.canMove(), (el) => el.child(this.moveButton(t, top.account, true))));
         else if (mine && later && worst >= WARN_AT) card = card.child(div().text_size(11).text_color(t.muted)
           .child(T.nextUp(this.labelOf(later.account), this.resetText(later.at))));
       }
@@ -461,9 +546,9 @@ export default class ClaudeUsage extends View {
         : v_flex().gap(4)
           .child(h_flex().text_size(11)
             .child(div().flex_1().text_color(t.muted).child(T.ctx))
-            .child(div().text_color(t.foreground).child(
+            .child(div().text_color(s.compacted ? t.dim : t.foreground).child(s.compacted ? T.compacted :
               `${ctxPct != null ? Math.round(ctxPct) + "% · " : ""}${fmtTok(ctxTok)}${limit ? ` / ${limit === ctxSize ? "" : "~"}${fmtTok(limit)}` : ""}`)))
-          .child(this.bar(t, ctxPct ?? (ctxTok / ctxSize) * 100, 4))
+          .child(this.bar(t, s.compacted ? 0 : ctxPct ?? (ctxTok / ctxSize) * 100, 4))
           .child(h_flex().gap(6).text_size(11).text_color(t.muted)
             .child(div().child(`${fmtTok(tokens)} ${T.tok}`))
             .child(div().text_color(t.dim).child("·"))

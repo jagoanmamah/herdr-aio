@@ -63,7 +63,7 @@ for f in "$SESS"/*.json; do
       cost: .cost.total_cost_usd}' "$CACHE/$sid.json" 2>/dev/null || echo null)
   out=$(jq -c --argjson o "$out" --argjson m "$main" --argjson s "$subs" --argjson sl "$sl" --arg term "$(term_of "$pid")" --arg acct "$ACCOUNT" --arg cdir "$CDIR" --arg home "$HOME/.claude" \
     '$o + [{pid, sessionId, name, cwd, status, version, account: $acct, configDir: (if $cdir == $home then null else $cdir end), terminal: ($term | select(. != "") // null),
-            model: ($sl.model // $m.model), context: $m.context, messages: $m.messages,
+            model: ($sl.model // $m.model), context: $m.context, compacted: ($m.compacted // false), messages: $m.messages,
             byModel: $m.byModel, subagents: $s.byModel, statusline: $sl}]' "$f")
 done
 # plan limits of this account, from its statusline snapshots (rules in limits.jq)

@@ -154,6 +154,12 @@ so rename them there.
 - **Quota warning** (Claude and Codex, each among its own accounts): when an account in use passes 85%, a toast says so once per window and names the account with the
   most quota left; click it to open an agent there. The panel marks that account and offers **+ Agent**. When every
   other account is used up, both say which one is back first.
+- **Move** (Claude): when the account of the open agent passes 85%, **Move** takes its conversation to the account with the
+  most quota left; for any other account, unfold it and choose **Move the open agent here**. AIO waits until the agent is
+  idle (at most 30 minutes, **Cancel** stops it), copies the conversation under a new session id and opens it in a new tab, same folder and flags. The old tab and
+  conversation stay; continue in one of them only. The first message there reads the whole conversation again. Project memory is
+  kept per account, so the moved agent is pointed to the memory of the account it came from. claude.ai connectors are
+  those of the new account. Check your organization's policy before moving work between accounts.
 - Colors: green below 60%, yellow from 60%, red from 85%. A window past its reset shows `—` until the next reply; numbers
   older than 10 minutes show their age ("as of 20 h ago").
 - **Per agent**: context fill (`% · tokens / window`), total tokens of the session (including sub-agents),
