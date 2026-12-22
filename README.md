@@ -181,7 +181,7 @@ so rename them there.
   `git fetch` every 15 min or on ↻ (4 in parallel, 60 s timeout, never asks for credentials).
 - **Pull all** (click twice to confirm; acts on the group shown; a click while a refresh runs is queued):
   fetch, then fast-forward (`git merge --ff-only @{upstream}`, no second fetch) on clean repos with an upstream. Repos with uncommitted changes,
-  no upstream or a rebase/merge in progress are skipped. It never merges, rebases, stashes or resets.
+  no upstream or a rebase/merge in progress, and repos an agent is working in, are skipped; agents working in a folder above are mentioned before you confirm. It never merges, rebases, stashes or resets.
 - Settings: `~/.config/herdr-app/data/aio-repos.json` (also keeps the group and filter you picked).
 
 ## aio-accounts — Accounts tab

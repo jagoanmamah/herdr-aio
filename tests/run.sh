@@ -211,6 +211,13 @@ cp aio-accounts/tab-names.js "$TMP/tab-names.mjs"; cp ../tests/tab-names.mjs "$T
 cp aio-usage/quota.js "$TMP/quota.mjs"; cp ../tests/quota.mjs "$TMP/q.mjs"
 node "$TMP/q.mjs" || fails=$((fails + 1))
 mkdir "$TMP/mv"; cp aio-usage/*.js "$TMP/mv/"; node ../tests/move.mjs "$TMP/mv" || fails=$((fails + 1))
+mkdir "$TMP/pr" "$TMP/pa"; cp aio-repos/*.js "$TMP/pr/"; cp aio-accounts/*.js "$TMP/pa/"; node ../tests/panels.mjs "$TMP/pr" "$TMP/pa" || fails=$((fails + 1))
+note() { jq -c --arg m /m --arg file "from file" -f aio-update/moved-note.jq <<<"$1" | jq -c 'map(gsub("This conversation was moved[^\\n]*"; "NOTE"))'; }
+is "moved note: added" '["claude","--append-system-prompt","NOTE"]' "$(note '["claude"]')"
+is "moved note: joins your own text" '["claude","--append-system-prompt","mine\n\nNOTE","--model","opus"]' "$(note '["claude","--append-system-prompt","mine","--model","opus"]')"
+is "moved note: joins --flag=text" '["claude","--append-system-prompt","mine\n\nNOTE","-x"]' "$(note '["claude","--append-system-prompt=mine","-x"]')"
+is "moved note: takes the text of a file" '["claude","--append-system-prompt","from file\n\nNOTE","-x"]' "$(note '["claude","--append-system-prompt-file","p.md","-x"]')"
+is "moved note: once" '["claude","--append-system-prompt","NOTE"]' "$(note '["claude","--append-system-prompt","This conversation was moved here from another Claude account of the same user. X"]')"
 R='{"type":"assistant","message":{"id":"1","usage":{"input_tokens":5}}}'; B='{"subtype":"compact_boundary"}'
 is "context: summarized after the last reply" true "$(printf '%s\n' "$B" "$R" "$B" | jq -s -f aio-usage/session-usage.jq | jq .compacted)"
 is "context: a reply after the summary counts again" false "$(printf '%s\n' "$B" "$R" | jq -s -f aio-usage/session-usage.jq | jq .compacted)"

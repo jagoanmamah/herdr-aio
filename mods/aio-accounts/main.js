@@ -40,7 +40,7 @@ const TEXT = {
     agents: (n) => `${n} agent${n === 1 ? "" : "s"}`, outside: "outside Herdr", def: "default", makeDefault: "Make default", rename: "Rename",
     remove: "Remove", sure: "Sure?", sureLive: (n) => `Sure? ${n} agent${n === 1 ? "" : "s"} still running`, save: "Save", cancel: "Cancel", namePh: "account name, e.g. work",
     share: "Reuse settings, MCP, plugins, skills and CLAUDE.md of the main account",
-    badName: "Use letters, numbers, - or _ (max 24).", badFile: "data/aio-accounts.json can't be read. Repair or delete it and restart Herdr; until then nothing is saved.", taken: "That name is already used.",
+    badName: "Use letters, numbers, - or _ (max 24).", notSaved: (e) => `Not saved: ${e}`, badFile: "data/aio-accounts.json can't be read. Repair or delete it and restart Herdr; until then nothing is saved.", taken: "That name is already used.",
     noLimits: "limits shown after its first reply", h5: "5h", d7: "7d",
     hint: "Each account is its own login. New agents open with the default account; use + Agent on an account for another one. Removing an account only takes it off this list; its folder stays.",
     main: "main (~/.claude)",
@@ -53,7 +53,7 @@ const TEXT = {
     agents: (n) => `${n} agent`, outside: "di luar Herdr", def: "bawaan", makeDefault: "Jadikan bawaan", rename: "Ganti nama",
     remove: "Hapus", sure: "Yakin?", sureLive: (n) => `Yakin? ${n} agent masih berjalan`, save: "Simpan", cancel: "Batal", namePh: "nama akun, mis. kantor",
     share: "Pakai setelan, MCP, plugin, skill dan CLAUDE.md dari akun utama",
-    badName: "Pakai huruf, angka, - atau _ (maks 24).", badFile: "data/aio-accounts.json tidak bisa dibaca. Perbaiki atau hapus lalu buka ulang Herdr; sebelum itu tidak ada yang disimpan.", taken: "Nama itu sudah dipakai.",
+    badName: "Pakai huruf, angka, - atau _ (maks 24).", notSaved: (e) => `Tidak tersimpan: ${e}`, badFile: "data/aio-accounts.json tidak bisa dibaca. Perbaiki atau hapus lalu buka ulang Herdr; sebelum itu tidak ada yang disimpan.", taken: "Nama itu sudah dipakai.",
     noLimits: "kuota tampil setelah balasan pertama", h5: "5j", d7: "7h",
     hint: "Tiap akun punya login sendiri. Agent baru memakai akun bawaan; pakai + Agent di akun lain untuk akun itu. Hapus hanya mengeluarkan akun dari daftar; foldernya tetap ada.",
     main: "utama (~/.claude)",
@@ -67,6 +67,7 @@ export default class AioAccounts extends View {
     this.status = null;
     this.prov = "claude";      // shown provider
     this.form = null;          // { mode: "add" | "rename", target, error }
+    this.saveError = null;     // why the last change could not be saved
     this.confirm = null;       // account name waiting for a second click on Remove
     this.hover = null;
     this.input = InputState.new({ placeholder: "kantor / work" });
@@ -152,6 +153,16 @@ export default class AioAccounts extends View {
     this.cfg = next; this.cfgText = text;
   }
 
+  // save a change made with a click: a failure is shown, not swallowed
+  change(cx, save) {
+    if (this.broken) return;   // the banner says why
+    cx.spawn(async (cx) => {
+      try { await save(); this.saveError = null; }
+      catch (e) { this.saveError = String(e?.message ?? e); }
+      cx.notify();
+    });
+  }
+
   dirOf(name, kind = "claude") {
     if (name === "default") return `${home()}/.${kind}`;
     return this.conf(kind).accounts.find((a) => a.name === name)?.dir ?? null;
@@ -217,9 +228,8 @@ export default class AioAccounts extends View {
     }
     this.confirm = null;
     cx.notify();
-    if (this.broken) return;   // the banner says why
     const conf = this.conf(kind);
-    cx.spawn(async (cx) => {
+    this.change(cx, async () => {
       await this.saveKind(kind, {
         accounts: conf.accounts.filter((a) => a.name !== name),
         defaultAccount: conf.defaultAccount === name ? "default" : conf.defaultAccount,
@@ -228,7 +238,7 @@ export default class AioAccounts extends View {
     });
   }
 
-  setDefault(cx, name, kind) { if (!this.broken) cx.spawn(async (cx) => { await this.saveKind(kind, { defaultAccount: name }); cx.notify(); }); }
+  setDefault(cx, name, kind) { this.change(cx, () => this.saveKind(kind, { defaultAccount: name })); }
 
   // adds AIO's statusLine to Antigravity's settings (accounts.sh keeps any other one)
   connectAgy(cx) {
@@ -354,7 +364,7 @@ export default class AioAccounts extends View {
       .child(Input.new(this.input).h(30).px(8).rounded(6).border_1().border_color(f.error ? RED : t.input).bg(t.background).text_size(12).text_color(t.foreground))
       .when(Boolean(f.error), (el) => el.child(div().text_size(10.5).text_color(RED).child(f.error)))
       .when(f.mode === "add", (el) => el.child(h_flex().id("aa-share").gap(7).items_start().cursor_pointer()
-        .on_click((_e, cx) => this.broken || cx.spawn(async (cx) => { await this.save({ share: !this.cfg.share }); cx.notify(); }))
+        .on_click((_e, cx) => this.change(cx, () => this.save({ share: !this.cfg.share })))
         .child(div().flex_none().mt(1).size(12).rounded(3).border_1().border_color(this.cfg.share ? t.accent : t.border)
           .bg(this.cfg.share ? t.accent : t.background).text_size(9).text_color(t.accent_foreground).flex().justify_center()
           .child(this.cfg.share ? "✓" : ""))
@@ -383,6 +393,7 @@ export default class AioAccounts extends View {
       .child(this.providerTabs(t, { claude: st?.accounts?.length ?? 0, codex: st?.codex?.accounts?.length ?? 0, agy: st?.agy?.email ? 1 : 0 }))
       .child(v_flex().id("aa-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(8)
         .when(Boolean(this.broken), (el) => el.child(div().text_size(11.5).text_color(RED).child(T.badFile)))
+        .when(Boolean(this.saveError), (el) => el.child(div().text_size(11.5).text_color(RED).child(T.notSaved(this.saveError))))
         .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(RED).child(this.error)))
         .when(this.form?.kind === prov, (el) => el.child(this.formCard(t)))
         .children(list.map((a) => this.accountCard(t, a, prov)))

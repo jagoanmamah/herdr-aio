@@ -358,7 +358,7 @@ restart_one() {   # terminal pid
 }
 
 cmd_move() {   # terminal account
-  local t=$1 to=$2 info pid f src dst sid cwd tr proj new mem flags argv st cfg
+  local t=$1 to=$2 info pid f src dst sid cwd tr proj new mem flags argv st cfg pf
   say() { jq -cn --arg k "$1" --arg v "$2" '{($k):$v}'; }
   info=$("$HC" get "$t" --json 2>/dev/null); pid=$(jq -r '.foreground.pid // empty' <<<"$info" 2>/dev/null)
   f=$([ -n "$pid" ] && find_sess "$pid"); [ -n "$f" ] || { say error no_agent; return; }
@@ -377,9 +377,11 @@ cmd_move() {   # terminal account
   # project memory is kept per account: point to the one this conversation used (once; a second move keeps the first).
   # No --add-dir: Claude Code would stop at a trust question every time it starts
   mem="$src/projects/$proj/memory"
-  if [ -f "$mem/MEMORY.md" ] && ! grep -q -- '"--append-system-prompt' <<<"$argv"; then
-    argv=$(jq -c --arg m "$mem" '. + ["--append-system-prompt",
-      "This conversation was moved here from another Claude account of the same user. Its project memory is in \($m) (index: MEMORY.md), not in the memory folder of this account. Read MEMORY.md there before you continue, and save new memories there."]' <<<"$argv")
+  if [ -f "$mem/MEMORY.md" ]; then
+    pf=$(jq -r '"--append-system-prompt-file" as $f | . as $a | [range(0; length) | if $a[.] == $f then $a[. + 1] elif ($a[.] | startswith($f + "=")) then $a[.][($f | length) + 1:] else empty end][0] // empty' <<<"$argv")
+    case "$pf" in ""|/*) ;; *) pf="$cwd/$pf" ;; esac
+    if [ -n "$pf" ] && [ ! -r "$pf" ]; then say error failed; return; fi
+    argv=$(jq -c --arg m "$mem" --rawfile file "${pf:-/dev/null}" -f "$HERE/moved-note.jq" <<<"$argv"); [ -n "$argv" ] || { say error failed; return; }
   fi
   # only the id field is changed: other mentions of the old id are paths to files that stay with the old session
   mkdir -p "$dst/projects/$proj" && sed "s/\"sessionId\":\"$sid\"/\"sessionId\":\"$new\"/g" "$tr" > "$dst/projects/$proj/.$new.tmp" \

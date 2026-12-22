@@ -5,7 +5,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, run, theme, appHome, home, spaces, terminals, shared, checking, window, layout, pickFolder, readTextFile, writeTextFile } from "herdr";
+import { exec, run, theme, appHome, home, spaces, terminals, agents, shared, checking, window, layout, pickFolder, readTextFile, writeTextFile } from "herdr";
 
 const NAME = "aio-repos";
 const script = () => `${appHome()}/mods/${NAME}/repos.sh`;
@@ -39,7 +39,8 @@ const TEXT = {
     result: { updated: "updated", uptodate: "up to date", skipped: "skipped", failed: "failed" },
     pullDone: (u, s, f) => `Pull done: ${u} updated, ${s} skipped, ${f} failed`,
     commits: (n) => `${n} commit${n > 1 ? "s" : ""}`,
-    reasons: { "no upstream": "no upstream", "uncommitted changes": "uncommitted changes", "rebase/merge in progress": "rebase/merge in progress" },
+    reasons: { "no upstream": "no upstream", "uncommitted changes": "uncommitted changes", "rebase/merge in progress": "rebase/merge in progress", "agent working": "an agent is working in it" },
+    agentsAbove: (n) => `${n} agent${n > 1 ? "s are" : " is"} working in a folder above these repos. Files they are reading may change; click again to pull anyway.`,
     dirty: "uncommitted files", untracked: "untracked files", ahead: "commits not pushed", behind: "commits to pull",
     noUpstream: "no upstream", detached: "detached HEAD",
     hint: "Click a repo to go to its terminal (or open a tab there). Pull all works on the group shown and only fast-forwards clean repos; it never merges, rebases or discards changes.",
@@ -55,7 +56,8 @@ const TEXT = {
     result: { updated: "diperbarui", uptodate: "sudah terbaru", skipped: "dilewati", failed: "gagal" },
     pullDone: (u, s, f) => `Pull selesai: ${u} diperbarui, ${s} dilewati, ${f} gagal`,
     commits: (n) => `${n} commit`,
-    reasons: { "no upstream": "tanpa upstream", "uncommitted changes": "ada perubahan belum di-commit", "rebase/merge in progress": "sedang rebase/merge" },
+    reasons: { "no upstream": "tanpa upstream", "uncommitted changes": "ada perubahan belum di-commit", "rebase/merge in progress": "sedang rebase/merge", "agent working": "ada agent bekerja di situ" },
+    agentsAbove: (n) => `${n} agent sedang bekerja di folder induk repo ini. File yang sedang mereka baca bisa berubah; klik lagi untuk tetap pull.`,
     dirty: "file berubah belum di-commit", untracked: "file baru belum dilacak", ahead: "commit belum di-push", behind: "commit belum ditarik",
     noUpstream: "tanpa upstream", detached: "detached HEAD",
     hint: "Klik repo untuk pindah ke terminalnya (atau buka tab baru di sana). Pull semua berlaku untuk grup yang tampil dan hanya fast-forward repo yang bersih; tidak pernah merge, rebase, atau membuang perubahan.",
@@ -124,6 +126,15 @@ export default class RepoBoard extends View {
   visibleRepos() { const h = new Set(this.hidden()); return this.repos.filter((p) => !h.has(p)); }
   // the repos Pull all / fetch act on: the visible ones of the group shown
   targets() { const list = this.visibleRepos(); return this.group === "all" ? list : list.filter((p) => groupOf(p) === this.group); }
+
+  // folders of this machine's agents that are in the middle of something
+  workingIn() {
+    const busy = new Set(agents().filter((a) => ["working", "blocked"].includes(a.status) && !String(a.address).includes(":")).map((a) => a.address));
+    return terminals().filter((x) => busy.has(x.address) && x.cwd).map((x) => x.cwd);
+  }
+  agentIn(path) { return this.workingIn().some((d) => d === path || d.startsWith(path + "/")); }
+  // agents working above the repos to pull: which repo they use cannot be told, so you are asked instead
+  agentsAbove() { const list = this.targets(); return this.workingIn().filter((d) => list.some((p) => p.startsWith(d + "/"))).length; }
 
   // a job ended: run what was clicked while it was going
   finish(cx) {
@@ -238,10 +249,13 @@ export default class RepoBoard extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const d = await this.sh(["sync", ...list], 1500000);
+        const used = list.filter((p) => this.agentIn(p)), rest = list.filter((p) => !used.includes(p));
+        const left = used.map((path) => ({ path, result: "skipped", reason: "agent working" }));
+        if (!rest.length) { this.pull = left; this.finish(cx); return; }
+        const d = await this.sh(["sync", ...rest], 1500000);
         this.mergeFetchErr(d.fetch);
         this.fetchedAt = Date.now();
-        this.pull = d.pull;
+        this.pull = [...d.pull, ...left];
         this.takeStatus(d.repos);
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
@@ -396,7 +410,7 @@ export default class RepoBoard extends View {
     const inGroup = this.group === "all" ? rows : rows.filter((r) => groupOf(r.path) === this.group);
     const shown = this.filter === "attention" ? inGroup.filter(needsAttention) : inGroup;
     const confirming = Date.now() - this.confirmPullAt < PULL_CONFIRM_MS;
-    const pullable = this.targets().filter((p) => { const r = this.status[p]; return !r || (r.upstream && r.dirty === 0 && !r.state); }).length;
+    const pullable = this.targets().filter((p) => { const r = this.status[p]; return !r || (r.upstream && r.dirty === 0 && !r.state); }).filter((p) => !this.agentIn(p)).length;
     const chip = (key) => div().id(`rb-g-${key}`).px(6).py(1).rounded(4).text_size(10.5).cursor_pointer()
       .when(this.group === key, (el) => el.bg(t.selected ?? t.hover).text_color(t.foreground))
       .when(this.group !== key, (el) => el.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
@@ -425,6 +439,7 @@ export default class RepoBoard extends View {
         .child(h_flex().px(2).gap(6).text_size(10.5).text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child(T.summary(counts)))
           .when(Boolean(busyText), (el) => el.child(div().flex_none().text_color(YELLOW).child(busyText))))
+        .when(confirming && this.agentsAbove() > 0, (el) => el.child(div().px(2).text_size(11).text_color(YELLOW).child(T.agentsAbove(this.agentsAbove()))))
         .when(Boolean(this.pull), (el) => el.child(this.pullCard(t)))
         .when(list.length === 0 && this.scannedAt, (el) => el.child(div().p(8).text_size(11.5).text_color(t.dim).child(T.none)))
         .child(v_flex().gap(1).children(shown.map((r) => this.row(t, r.path))))
