@@ -1,9 +1,9 @@
 # AIO
 
 Tools for running many Claude Code, Codex and Antigravity CLI agents in Herdr (Codex accounts and Antigravity: see the README). A small card at the bottom of the sidebar shows the
-agent versions and offers one-click update & resume of every agent. A right panel with three tabs shows
+agent versions and offers one-click update & resume of every agent. A right panel with four tabs shows
 **Usage** (plan limits, context, tokens and cost per agent, MCP servers, plugins), **Repo** (git status of every
-repository with a safe pull all) and **Accounts** (several Claude accounts side by side, each with its login and
+repository with a safe pull all), **Accounts** (several Claude accounts side by side, each with its login and
 limits, and a new agent per account) and **Clip** (texts you save: copy, paste into the last terminal, pin, edit).
 
 ![AIO](preview.png)
@@ -42,7 +42,7 @@ clipboard* only; its list lives in Herdr's persisted shared state).
   tooltip; a pill on the right: `✓` / `latest ✓` on `raised`, or highlighted on `solid` in semibold:
   `Update` (the title then reads `Claude 2.1.337 → 2.1.340` or `Codex … → …`), or `<n> need restart`. Highlighted ⇒ `accent` border and `selected` background.
   Dot: `done` up to date, `accent` update, `working` restarts pending, `blocked` check failed, `idle` checking.
-- **Dialog** (640×520, `popover`): title "Update agents" with an `EN | ID` switch; a summary line for Claude
+- **Dialog** (640×600, `popover`): title "Update agents" with an `EN | ID` switch; a summary line for Claude
   and one for Codex; "Agents in Herdr" rows (terminal, session name, status, version, ↻ when old);
   "Codex in Herdr" rows (terminal, session id, status, `old ↻` / `current`); "Outside Herdr" rows (listed only);
   buttons "Check again", "Close" and the primary action (`Update to Claude X & restart all`, `Restart n agent(s)`,
@@ -69,10 +69,11 @@ clipboard* only; its list lives in Herdr's persisted shared state).
 - The dialog polls `data/aio-update.log` every 3 s while running.
 
 ### Built from
-- `mod.json`: overlay 640×520, palette entry `mod.open {name: "aio-update"}`.
+- `mod.json`: overlay 640×600, palette entry `mod.open {name: "aio-update"}`.
 - `main.js`: one `View`; `props().overlay` ⇒ dialog, else card. `exec`, `hc`, `readTextFile`, `notify`,
   `openOverlay`, `closeOverlay`, `shared`/`setShared`, `theme`, `appHome`, `checking`, `cx.timer.every`.
-- `updater.sh`: `status`, `run [--no-update]`, `restart <terminal>`, `restart-codex <terminal>`.
+- `updater.sh`: `status`, `run [--no-update]`, `restart <terminal>`, `restart-codex <terminal>`,
+  `move <terminal> <account>` (used by aio-usage, see *Move* there).
 
 ### Watch out
 - `hc send` from inside a Herdr terminal wraps text as `<hc from="tN">…</hc>`: unset `HC_SCOPE`,
@@ -145,6 +146,17 @@ Header "Agent usage" with ↻. Then:
   left = 100 - the fuller window; a suggestion needs 15% left, more than the current account, and another email.
 - Quota warning: `usage.sh limits` (0.2 s) every 60 s, also while another tab is shown; toast at 85% for accounts with a
   reply in the last 10 min, once per email + window until it resets (shared value `aio.quotaWarned`).
+- **Move** (Claude only; states in `move.js`): `Move` beside the suggestion, or *Move the open agent here* on an unfolded
+  account; second click within 6 s. Runs `aio-update/updater.sh move <terminal> <account>`, which answers `{wait}`,
+  `{error}` or `{ok, file, folder, argv}`. On `wait` (agent not idle) it tries again every 5 s for at most 30 min;
+  *Cancel* stops it and removes a copy made meanwhile. Refused: unsent text, no messages yet, account not logged in.
+  The transcript is copied to `<other account>/projects/<same folder name>/<new id>.jsonl` with only `sessionId`
+  changed, then `tab.new` runs `claude --resume <new id>` with the original flags. The old tab and transcript stay.
+  When the old account has project memory, `moved-note.jq` adds its path to `--append-system-prompt` (joined with the
+  person's own text or `-file`; a second move keeps the first note).
+- **Context warning** (Claude; rules in `context.js`): checked with the quota warning every 60 s. `full` at 80% of the
+  context, again only after it fell below 60%; `idle` for an idle agent with 200k tokens or more, 44 to 54 min after its
+  status last changed, once per idle period. Toast action `pane.focus`; shared value `aio.ctxWarned`.
 - A window whose `resets_at` has passed shows `—` and an empty bar; limits older than 10 min show their age.
 - Plan card groups = accounts with limits or running agents; the account of the focused agent (`agents()`
   `.focused` → session `terminal`) is listed first in the accent color with "this agent". A group without limits
@@ -153,7 +165,7 @@ Header "Agent usage" with ↻. Then:
 ### Watch out
 - macOS bash is 3.2: no associative arrays (terminal map is a `"pid:terminal"` string).
 - `used_percentage` of the context is relative to the auto-compact threshold, not the full window.
-- Plan limits only change when an agent gets a reply.
+- statusLine limits only change when an agent gets a reply; `live-limits.sh` covers idle Claude accounts.
 - Elements have no `.map()`: build a card in a variable and add children in a loop.
 
 ### Done when
@@ -180,6 +192,8 @@ A **Watched folders** card with `+`, `remove`, and the hidden repos to show agai
 - `fetch`: 4 in parallel, 60 s timeout, `GIT_TERMINAL_PROMPT=0`, ssh `BatchMode`; failures shown per repo.
 - **Pull all** (`repos.sh sync`; a repo whose fetch failed counts as failed, not up to date): fetch, then `git merge --ff-only @{upstream}` (no second network round) on each repo that is clean,
   has an upstream and no rebase/merge.
+- Pull all skips a repo with a `working` or `blocked` agent in it ("an agent is working in it"); agents working in a folder above
+  the repos are mentioned at the first click, since the repo they use cannot be told.
 - Click a repo ⇒ `pane.focus` a live non-agent terminal whose cwd is the repo, else `tab.new {folder, name}`.
 - Pull all needs a second click within 6 s; it and ↻ act on the group filter shown; a click while another job
   runs is queued. Fetch errors show the first `fatal:`/`error:` line (or "timed out after 60 s").

@@ -147,7 +147,7 @@ so rename them there.
 - **Plan limits**: 5-hour and weekly use with reset time, per Claude account and for Codex, with the email of the
   login they belong to. With several accounts in use, the account of the agent you're looking at comes first,
   marked "this agent"; an account whose agents haven't had a reply yet says so. After `/login` with another account the old numbers are dropped; the new account's
-  appear after its first reply.
+  appear within a few minutes, or after its first reply.
   Your account is shown in full; the others take one line each (5-hour %, weekly %), click to unfold.
 - **Codex** limits are shown per account and come from its newest session files (its last reply). **Antigravity** shows
   every quota bucket it reports, under its own names.
@@ -171,7 +171,8 @@ so rename them there.
 - **MCP servers**: health (active, failed, needs login, disabled) for the account and folder of the agent you're looking
   at, checked every 5 minutes. Display only.
 - **Plugins**: installed and built-in plugins of that same account, refreshed every minute. Display only.
-- Refresh: agents every 15 s while the window is visible. Plan limits change only when an agent gets a reply.
+- Refresh: agents every 15 s while the window is visible. Claude plan limits come with each reply and are
+  also read from Anthropic, at most every 3 min per account; Codex and Antigravity limits change only with a reply.
 
 ## aio-repos — Repo tab
 
@@ -211,7 +212,8 @@ Agents of different accounts run at the same time, each on its own plan limits.
   `AGENTS.md`, prompts, rules and your skills. Codex tabs keep the name `codex · <account>`.
 - **Antigravity** keeps one login in the system keychain, so it has one card: login, agents, **+ Agent**, and **Connect**
   for its statusLine (a copy of the old settings is kept as `settings.json.before-aio`; another statusLine is never replaced).
-- A running agent stays on its account: its history lives in that account's folder.
+- A running agent stays on its account: its history lives in that account's folder. To go on with a Claude conversation
+  on another account, use **Move** in the Usage tab; it opens a copy there.
 - List: `~/.config/herdr-app/data/aio-accounts.json`. Usage and the updater follow it.
 - If several accounts belong to one organization, check its policy before using them for the same work.
 
@@ -260,8 +262,9 @@ Herdr reloads a mod when its files change. Your settings in `~/.config/herdr-app
   an account whose token expired (no Claude Code running on it) keeps its statusLine numbers, marked "as of …".
 - Reads Claude Code's internal files (`~/.claude/sessions`, transcripts in `~/.claude/projects`, `~/.claude.json`)
   and Codex session files (`~/.codex*/sessions`) and, for the email and plan, `auth.json` (its tokens are never shown or sent). These are not public formats and may change.
-- Writes only its own files: `~/.config/herdr-app/data/aio-*`, `~/.claude*/statusline-cache/`, and the account
-  folders you create. MCP names are shown, never their commands or URLs.
+- Writes its own files: `~/.config/herdr-app/data/aio-*`, the `statusline-cache/` folders, and the account folders you
+  create. Outside those, only when you ask: **Move** adds a copy of the conversation to the other account's `projects/`
+  folder, **Connect** adds the statusLine to Antigravity's `settings.json`, and an update replaces the CLI or AIO's mods. MCP names are shown, never their commands or URLs.
 
 ## Tested with
 
@@ -286,7 +289,9 @@ macOS, Herdr app 0.1.20 with herdr-core 0.1.23, Claude Code 2.1.337, Codex CLI 0
 - **A panel is empty or shows an error**: `herdr-app check ~/.config/herdr-app/mods/<mod>` and `herdr-app status`.
 - **"jq is not installed"**: `brew install jq`.
 - **Codex not detected**: AIO looks in `PATH`, Homebrew, nvm, volta, fnm and bun folders.
-- **Plan limits empty**: the statusLine (step 4) is missing, or no agent has replied since it was added.
+- **Plan limits empty or old** (Claude): the account's login token has expired, so they can't be read from Anthropic; open
+  an agent on that account and send a message. If they stay empty, check the statusLine (step 4). Codex: they show after
+  its first reply. Antigravity: press **Connect** in the Accounts tab.
 - **An update run seems stuck**: it waits for busy agents; see `~/.config/herdr-app/data/aio-update.log`.
 
 ## Uninstall
