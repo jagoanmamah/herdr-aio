@@ -118,7 +118,7 @@ so rename them there.
 
 - The sidebar card shows the installed versions (`Claude 2.1.x · Codex 0.x`) and lights up when an update is out
   or agents still run an old version; a toast offers it. Click it for the dialog.
-- **Update & restart all**: `claude update` / `codex update` when needed (when Codex is installed more than once,
+- **Update to …** (or **Restart n agents** when only restarts are left): `claude update` / `codex update` when needed (when Codex is installed more than once,
   e.g. nvm and Homebrew, every install is listed and updated with the npm next to it), then for each agent:
   wait until idle → `/exit` (Codex: `/quit`) → resume the same session:
   `claude --resume <id>` with its original flags (not its first prompt), `codex resume <id>` (left alone when its session cannot be told for sure).

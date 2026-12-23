@@ -42,11 +42,13 @@ clipboard* only; its list lives in Herdr's persisted shared state).
   tooltip; a pill on the right: `✓` / `latest ✓` on `raised`, or highlighted on `solid` in semibold:
   `Update` (the title then reads `Claude 2.1.337 → 2.1.340` or `Codex … → …`), or `<n> need restart`. Highlighted ⇒ `accent` border and `selected` background.
   Dot: `done` up to date, `accent` update, `working` restarts pending, `blocked` check failed, `idle` checking.
-- **Dialog** (640×600, `popover`): title "Update agents" with an `EN | ID` switch; a summary line for Claude
-  and one for Codex; "Agents in Herdr" rows (terminal, session name, status, version, ↻ when old);
-  "Codex in Herdr" rows (terminal, session id, status, `old ↻` / `current`); "Outside Herdr" rows (listed only);
-  buttons "Check again", "Close" and the primary action (`Update to Claude X & restart all`, `Restart n agent(s)`,
-  disabled `Nothing to do`). While running: a status line and the last 16 log lines (Menlo 11 px).
+- **Dialog** (640×600, `popover`): title "Updates" with an `EN | ID` switch; one card each for Claude Code, Codex and
+  Antigravity (when installed) and "AIO mods": name, `Installed <version>`, and `New version X` (accent border) or
+  `Up to date ✓`; "AIO mods" also lists the new commits and an **Update AIO** button when there is one. Then "Running
+  agents (n)" (name, a `needs restart` tag when old, Ready / Working / Needs your answer; tooltip: terminal and version),
+  "Outside Herdr (n)" (listed only) and a short note. Buttons "Check again", "Close" and, only when there is something
+  to do, the primary one (`Update to Claude Code X`, `Restart n agents`). While running: a status line, the agents it
+  waits for with *Restart now*, and the log (Menlo 11 px).
 
 ### How it behaves
 - `updater.sh status` on start and every 10 min: `claude --version` vs npm dist-tag `latest` of
